@@ -228,10 +228,15 @@ export function fitPlan(master, inputPlan, stage, opts = {}) {
   while (!fitsPage(measurement.page1, safety) && guard < 40) {
     guard += 1;
     let changed = false;
-    if (shrinkOnce(plan, 300)) {
+    // Keep a 4-line summary (about 540 characters) before cutting bullets;
+    // below that, drop older-role bullets first and only then shorten more.
+    if (shrinkOnce(plan, 540)) {
       changes.summaryTrimmed += 1;
       changed = true;
     } else if (reduceExperience(plan, changes)) {
+      changed = true;
+    } else if (shrinkOnce(plan, 300)) {
+      changes.summaryTrimmed += 1;
       changed = true;
     }
     if (!changed) break;

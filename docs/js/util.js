@@ -256,3 +256,23 @@ export function educationList(education) {
   if (Array.isArray(education)) return education.filter((entry) => entry && (entry.school || entry.degree));
   return education && (education.school || education.degree) ? [education] : [];
 }
+
+// Screen-reader and navigation text that job sites put next to the title
+// (Workday announces "<title> page is loaded").
+export const PAGE_NOISE_RE = /\s*\b(?:page\s+is\s+loaded|skip\s+to\s+(?:main\s+)?content|opens\s+in\s+(?:a\s+)?new\s+(?:tab|window))\b.*$/i;
+
+/**
+ * A job title fit to open the summary: no page noise, no level suffix
+ * ("Data Scientist 2", "Engineer III", "L5"), and, for a one-page resume, no
+ * seniority word, because "Senior Staff Engineer with 4+ years" contradicts
+ * itself.
+ */
+export function cleanRoleTitle(title = '', { dropSeniority = false } = {}) {
+  let value = String(title || '')
+    .replace(PAGE_NOISE_RE, '')
+    .replace(/[\s,–—-]+(?:I{1,3}|IV|V|[1-5]|level\s*(?:[1-5]|I{1,3}|IV)|L[1-8]|E[3-7]|IC[1-6])\s*$/i, '')
+    .replace(/\b(?:level\s*(?:[1-5]|I{1,3}|IV))\b/gi, '');
+  if (dropSeniority) value = value.replace(/\b(?:senior|sr\.?|staff|principal|lead|distinguished)\b\.?\s*/gi, '');
+  value = value.replace(/\s+/g, ' ').replace(/^[\s,/-]+|[\s,/-]+$/g, '').trim();
+  return /\w{3}/.test(value) ? value : String(title || '').replace(PAGE_NOISE_RE, '').trim();
+}

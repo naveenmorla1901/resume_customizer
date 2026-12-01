@@ -2,7 +2,8 @@
  * One page or two? This module decides the resume format for a job and
  * adapts a tailored plan to it.
  *
- *   Two pages (senior track): 5+ years required, or a senior title.
+ *   Two pages (senior track): 5+ years required, or any senior, staff,
+ *                             principal, or lead title (always).
  *   One page (early track):   under 5 years required, junior titles, and
  *                             every grad / intern / entry-level role.
  *
@@ -12,8 +13,9 @@
  */
 import { analyzeJd } from './ats.js';
 import { emphasizeSummaryText } from './emphasis.js';
-import { educationList, normalizeText, unique } from './util.js';
-import { shrinkSummary } from './tailor.js';
+import { cleanRoleTitle, educationList, normalizeText, unique } from './util.js';
+import { buildLocalSummary, shrinkSummary } from './tailor.js';
+import { removeCompanyMentions, targetCompanyNames } from './company-guard.js';
 
 export const PAGE_PREFERENCES = ['auto', '1', '2'];
 
@@ -90,14 +92,17 @@ export function decideLayout({ jd = '', report = null, preference = 'auto', ai =
     pages = Number(pref);
     source = 'manual';
     reasons.unshift(`Resume length is set to ${pages === 1 ? 'one page' : 'two pages'} in the tailoring options`);
+  } else if (senior) {
+    // Senior, staff, principal, and lead roles always get the full two-page
+    // resume and "5+ years", even when the posting asks for fewer years.
+    pages = 2;
+    grad = false;
+    reasons.push(`"${title}" is a senior-level title`);
   } else if (grad) {
     pages = 1;
   } else if (years !== null) {
     pages = years < 5 ? 1 : 2;
     reasons.push(`the job asks for ${years}+ years of experience`);
-  } else if (senior) {
-    pages = 2;
-    reasons.push(`"${title}" is a senior-level title`);
   } else if (JUNIOR_TITLE_RE.test(title)) {
     pages = 1;
     reasons.push(`"${title}" is a junior-level title`);
@@ -145,6 +150,55 @@ export function enrollmentSentence(master = {}, format = null) {
   const end = String(entry.dates || '').split(/\s*[-–—]\s*/)[1]?.replace(/\(.*?\)/g, '').trim();
   const article = /^[aeiouAEIOU]|^M\.S\.|^MS\b|^M\.Sc/.test(entry.degree) ? 'an' : 'a';
   return `Currently pursuing ${article} **${entry.degree}** at ${school}${end ? ` (expected ${end})` : ''}.`;
+}
+
+export const TWO_PAGE_YEARS = '5+';
+// Two pages: 4-5 summary lines (about 150 characters each at 9.5pt).
+export const TWO_PAGE_SUMMARY_MIN = 540;
+export const TWO_PAGE_SUMMARY_MAX = 720;
+
+/**
+ * The summary opens with the role title. Strip page noise and level
+ * suffixes ("AI Engineer page is loaded", "Data Scientist 2"), and on one
+ * page drop Senior / Staff, which contradict "4+ years".
+ */
+export function cleanSummaryOpening(summary = '', format = null) {
+  return String(summary || '').replace(/^(\*\*)?([^.]{2,110}?)(\*\*)?\s+with\s+(?=\d|over\b|more\b|nearly\b)/i, (match, open = '', title, close = '') => (
+    `${open || ''}${cleanRoleTitle(title, { dropSeniority: format?.pages === 1 })}${close || ''} with `
+  ));
+}
+
+/**
+ * Two-page summaries read best at 4-5 lines. When DeepSeek returns a short
+ * one, add the local summary's evidence sentences (skills, latest-role
+ * results) that are not already covered.
+ */
+export function extendSummary(summary = '', master = {}, report = null, companies = []) {
+  let value = normalizeText(summary);
+  if (value.length >= TWO_PAGE_SUMMARY_MIN || !report) return value;
+  const split = (text) => normalizeText(text).split(/(?<=[.!?])\s+(?=[A-Z*])/);
+  const masterSentences = split(master.summary || '');
+  // The master opening ("Data Scientist with 5+ years of experience building
+  // … across manufacturing, legal, and analytics domains.") becomes a
+  // track-record sentence once the title and years are dropped.
+  const trackRecord = masterSentences[0]?.match(/\bexperience\s+(building\b.+)$/i)?.[1];
+  const candidates = [
+    ...(trackRecord ? [`Track record of ${trackRecord}`] : []),
+    ...masterSentences.slice(1),
+    ...split(buildLocalSummary(master, report)).slice(1),
+  ];
+  for (const sentence of candidates) {
+    if (value.length >= TWO_PAGE_SUMMARY_MIN) break;
+    const lower = value.toLowerCase();
+    if (/^(?:Targeting|Core strengths)\b/i.test(sentence)) continue;
+    if (/^Deep expertise\b/i.test(sentence) && /\bexpertise\b/.test(lower)) continue;
+    if (/^Most recently\b/i.test(sentence) && /\bmost recently\b/.test(lower)) continue;
+    if (/^Track record\b/i.test(sentence) && /\btrack record\b|\bacross (?:manufacturing|legal)/.test(lower)) continue;
+    if (companies.some((name) => sentence.includes(name))) continue;
+    if (value.length + sentence.length + 1 > TWO_PAGE_SUMMARY_MAX) continue;
+    value = `${value} ${sentence}`;
+  }
+  return value;
 }
 
 export function setSummaryYears(summary = '', years = ONE_PAGE_YEARS) {
@@ -286,10 +340,17 @@ export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE
  * Apply the chosen format to a tailored plan. Runs after the title, JD
  * bullet, and keyword passes and before the page fitter.
  */
-export function applyFormat(plan, master, jd, format, report = null) {
+export function applyFormat(inputPlan, master, jd, format, report = null, { company = '' } = {}) {
   const keywords = (report || analyzeJd(jd)).keywords || [];
+  // The hiring company's name never goes into your own experience.
+  const companies = targetCompanyNames(jd, master, company);
+  const guard = removeCompanyMentions(inputPlan, companies);
+  const plan = guard.plan;
   const next = { ...plan, format: { ...format }, notes: [...(plan.notes || [])] };
-  let summary = normalizeText(plan.summary || '');
+  if (guard.removed) {
+    next.notes.push(`Removed ${guard.removed} line${guard.removed === 1 ? '' : 's'} that named ${companies.join(' / ')}, the hiring company. Your experience only describes your own employers.`);
+  }
+  let summary = cleanSummaryOpening(normalizeText(plan.summary || ''), format);
 
   // Both formats: no repeated latest-role bullets, and no lost JD tools.
   let deduped = 0;
@@ -353,9 +414,13 @@ export function applyFormat(plan, master, jd, format, report = null) {
     }
   }
 
+  if (format.pages !== 1) {
+    summary = setSummaryYears(summary, TWO_PAGE_YEARS);
+    summary = extendSummary(summary, master, report || analyzeJd(jd), companies);
+  }
   const enrollment = enrollmentSentence(master, format);
   if (enrollment) {
-    const budget = (format.pages === 1 ? ONE_PAGE_SUMMARY_CHARS : 600) - enrollment.length - 1;
+    const budget = (format.pages === 1 ? ONE_PAGE_SUMMARY_CHARS : TWO_PAGE_SUMMARY_MAX) - enrollment.length - 1;
     summary = `${trimSummary(summary, Math.max(220, budget))} ${enrollment}`;
   } else if (format.pages === 1) {
     summary = trimSummary(summary, ONE_PAGE_SUMMARY_CHARS);

@@ -2,6 +2,7 @@ import { TAXONOMY } from './taxonomy.js';
 import { countTerm, resumeToText } from './ats.js';
 import { emphasizePlan } from './emphasis.js';
 import { DEFAULT_WORKER_ENDPOINT } from './jd-import.js';
+import { mentionsCompany, targetCompanyNames } from './company-guard.js';
 import { normalizeText, unique } from './util.js';
 import { alignEvidenceRoles, buildLocalSummary, defaultProjects, ensureExperimentationSkill, normalizePlan, shrinkSummary } from './tailor.js';
 
@@ -217,7 +218,7 @@ function masterNumbers(master) {
 function validateSummary(summary, master, report) {
   let value = normalizeText(summary || '');
   if (!value) return buildLocalSummary(master, report);
-  value = shrinkSummary(value, 560);
+  value = shrinkSummary(value, 720);
   const masterText = resumeToText(master);
   const allowedNumbers = masterNumbers(master);
   const numbers = value.replace(/\b\d{1,2}\s*\+?\s*(?:years?|yrs?)\b/gi, '').match(/\d[\d,.]*%?/g) || [];
@@ -264,7 +265,7 @@ function validateLatestBullets(candidates, role, { exactCount = true, maxLength 
  * name JD tools, but every number must already exist in the latest role, and
  * first-person or copied-looking text is dropped.
  */
-function validateJdBullets(candidates, role) {
+function validateJdBullets(candidates, role, companies = []) {
   if (!Array.isArray(candidates)) return [];
   const roleText = [role.title, role.company, ...(role.bullets || [])].join(' ');
   const roleNumbers = new Set((roleText.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
@@ -273,6 +274,8 @@ function validateJdBullets(candidates, role) {
     const value = normalizeText(String(candidate || '')).replace(/^[-•*]\s*/, '');
     if (value.length < 60 || value.length > 300) continue;
     if (/\b(?:I|me|my|we|our|us)\b/.test(value)) continue;
+    // Never describe the hiring company's own systems as past work.
+    if (mentionsCompany(value, companies)) continue;
     const numbers = value.match(/\d[\d,.]*%?/g) || [];
     if (numbers.some((number) => !roleNumbers.has(number.replace(/[,.]+$/, '')))) continue;
     out.push(/[.!]$/.test(value) ? value : `${value}.`);
@@ -395,7 +398,7 @@ function validatePlan(raw, master, report, opts = {}) {
     skills,
     notes,
   }, master);
-  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0]) : [];
+  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || []) : [];
   const aiFormat = raw.format && typeof raw.format === 'object'
     ? { pages: Number(raw.format.pages) || null, grad_role: raw.format.grad_role === true, reason: String(raw.format.reason || '').slice(0, 200) }
     : null;
@@ -453,7 +456,9 @@ function buildPrompt(master, jd, report, settings = {}, format = null) {
         }
       : {
           pages: 2,
-          summary_max_chars: 520,
+          summary_min_chars: 540,
+          summary_max_chars: 720,
+          summary_years_claim: '5+',
           latest_role_bullets: (master.experience?.[0]?.bullets || []).length,
           other_role_bullets_max: 5,
           project_bullets_max: 3,
@@ -496,11 +501,13 @@ HARD RULES:
 - For older roles, keep the strongest 3-5 bullets, ordered by relevance to the job.
 - Keep 2-3 bullets per selected project, ordered by relevance.
 - Keep 6-8 skill groups. Put JD-relevant existing skills first. Remove tools that are clearly unrelated, but never add a tool that is not already in the master resume.
-- The summary must be 2-4 sentences (<= 520 characters), mirror the target title honestly, and mention only facts and tools that exist in the master resume. Lead with the most recent role's JD-relevant, real work. Name the target title and 2-3 focus areas from focus_areas.supported_by_resume, even when the evidence comes from projects or older roles. Never claim a focus area from not_supported_by_resume. Drop junior-level words (Junior, Jr., Entry-Level, Associate, Intern, level I) from the title; the candidate has ${onePage ? '4+' : '5+'} years of experience.
+- ${onePage ? 'The summary must be 2-3 sentences (<= 360 characters)' : 'The summary must be 4-5 sentences, 540-720 characters (4-5 lines): title and years, the strongest real results with metrics, the top required skills, and the domains'}, mirror the target title honestly, and mention only facts and tools that exist in the master resume. Lead with the most recent role's JD-relevant, real work. Name the target title and 2-3 focus areas from focus_areas.supported_by_resume, even when the evidence comes from projects or older roles. Never claim a focus area from not_supported_by_resume. Drop junior-level words (Junior, Jr., Entry-Level, Associate, Intern, level I) from the title; the candidate has ${onePage ? '4+' : '5+'} years of experience.
 - When the target role is a domain pivot, frame the summary around transferable evidence (for example forecasting, predictive maintenance, reliability, real-time monitoring, or operational dashboards) and do not pretend the candidate has domain experience that the master does not contain.
 - Prioritize the job's required/must-have terms over preferred terms.
 - Be honest about gaps. Never add a missing keyword such as TypeScript, AWS, or SQL unless it already appears in the master resume.
 - Write every new or reworded bullet with the XYZ formula: "Accomplished [X, the outcome] as measured by [Y, a metric that already exists in that role] by doing [Z, the method or tool]". Lead with a strong past-tense action verb. If the role has no metric for that work, state the concrete scope (data, users, stakeholders) instead of inventing a number.
+- Never name the hiring company, its products, or its internal systems anywhere in the resume (for example, for a Zoom posting never write "Zoom serving stack"). The candidate never worked there; describe the equivalent work at the candidate's own employer instead.
+- Open the summary with the plain role title: no level numbers or codes (write "Data Scientist", not "Data Scientist II" or "Data Scientist 2"), and no page text such as "page is loaded".${onePage ? ' On one page also drop Senior, Staff, Principal, or Lead from the title.' : ''}
 - No repetition: every bullet in a role must describe different work. Do not reuse the same scale or metric (for example "50,000+ cases") in more than two bullets of one role, and never write a jd_bullet that restates a bullet you kept.
 - Every required JD tool or platform that the master resume already contains (for example AWS, Azure, Python, SQL) must appear in the skills groups, even in the one-page format.
 - In the summary, bold 3-5 of the job's REQUIRED skills or tools that the master resume really has, with **double asterisks**. Do not bold the opening title phrase or whole clauses.
@@ -554,6 +561,7 @@ export async function requestAiPlan({ master, jd, report, settings, signal, form
     allowRewrite: settings.rewriteBullets !== false,
     jdBullets: settings.leadWithJdBullets !== false,
     format,
+    companies: targetCompanyNames(jd, master, settings.targetCompany || ''),
   });
   const ensured = ensureExperimentationSkill(plan.skills, report);
   if (ensured.added) {

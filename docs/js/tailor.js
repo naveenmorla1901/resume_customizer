@@ -3,7 +3,7 @@ import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText
 import { focusSentence, focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
 import { responsibilityBullets, scalePhrases } from './jd-bullets.js';
-import { compactTitle, educationList, joinNatural, normalizeText, unique, withoutJuniorLevel } from './util.js';
+import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
 
 const TERM_BY_NAME = new Map(TAXONOMY.map((t) => [t.name.toLowerCase(), t]));
@@ -615,7 +615,7 @@ const ROLE_NOUN_RE = /\b(?:engineer|scientist|analyst|developer|architect|manage
 
 /** The JD's role title, compacted, or '' when it does not look like a role. */
 export function targetRoleTitle(jd = '') {
-  const title = withoutJuniorLevel(compactTitle(analyzeJd(jd).title || '', { maxWords: 7, maxChars: 60 }));
+  const title = cleanRoleTitle(withoutJuniorLevel(compactTitle(analyzeJd(jd).title || '', { maxWords: 7, maxChars: 60 })));
   return ROLE_NOUN_RE.test(title) ? title : '';
 }
 
@@ -639,8 +639,12 @@ export function mirrorJobTitle(plan, master, jd) {
   }
   // The opening phrase may contain a comma or slash ("Data Scientist,
   // Business Intelligence with …") but never a sentence end or a number.
+  // "Data Scientist 2 with 4+ years" has a digit in the title, so first try
+  // an opening that ends right before the years claim.
+  const withYears = /^([^.]{2,90}?)\s+with\s+(?=\d|over\b|more\b|nearly\b)/i;
   const opening = /^([^.\d]{2,80}?)\s+with\s+/i;
-  summary = opening.test(summary) ? summary.replace(opening, `${title} with `) : `${title}: ${summary}`;
+  if (withYears.test(summary)) summary = summary.replace(withYears, `${title} with `);
+  else summary = opening.test(summary) ? summary.replace(opening, `${title} with `) : `${title}: ${summary}`;
   // The opening phrase now names the role, so the "Targeting … roles"
   // sentence would only repeat it.
   summary = summary
@@ -700,10 +704,12 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
 
 // Recruiter-email wording that must never reach the resume, even if the AI
 // or the title extractor picked it up from a pasted email.
+// Screen-reader text a job page can leak into the title (Workday).
+const PAGE_TEXT_RE = /\s*\b(?:page\s+is\s+loaded|skip\s+to\s+(?:main\s+)?content)\b/gi;
 const RECRUITER_NOISE_RE = /\b(?:(?:urgent(?:ly)?|immediate(?:ly)?|hot|now)\s+(?:hiring|requirement|opening|need)|urgent(?:ly)?\s+need(?:ed)?|job\s+alert)\b\s*(?:for\s+)?[:\-–—|!]*\s*/gi;
 
 export function scrubRecruiterNoise(plan) {
-  const scrub = (text) => normalizeText(String(text || '').replace(RECRUITER_NOISE_RE, ''));
+  const scrub = (text) => normalizeText(String(text || '').replace(RECRUITER_NOISE_RE, '').replace(PAGE_TEXT_RE, ''));
   return {
     ...plan,
     summary: scrub(plan.summary),

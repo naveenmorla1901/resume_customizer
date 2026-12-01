@@ -718,7 +718,7 @@ function normalizePages(value) {
   return 'auto';
 }
 
-async function generatePdf(env, { master, jd, ai, pages = 'auto' }) {
+async function generatePdf(env, { master, jd, ai, pages = 'auto', company = '' }) {
   if (!env.BROWSER) throw new Error('BROWSER binding is not configured.');
 
   const browser = await puppeteer.launch(env.BROWSER);
@@ -741,8 +741,10 @@ async function generatePdf(env, { master, jd, ai, pages = 'auto' }) {
           useAI: true,
           rewriteBullets: true,
           pageMode: normalizePages(pages),
+          // Lets the app keep the hiring company's name out of the bullets.
+          targetCompany: String(company || '').slice(0, 80),
         }
-      : { useAI: false, pageMode: normalizePages(pages) };
+      : { useAI: false, pageMode: normalizePages(pages), targetCompany: String(company || '').slice(0, 80) };
 
     await page.evaluate(({ masterData, settingsData }) => {
       localStorage.clear();
@@ -907,7 +909,7 @@ function createResumeMcpServer(env, baseUrl) {
         company: safeCompany,
         jobTitle: safeTitle,
       });
-      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi, pages });
+      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi, pages, company: safeCompany });
       const id = await storePdf(env, pdf, name);
       const url = id ? `${baseUrl}${FILE_ROUTE_PREFIX}${id}` : null;
       await recordHistory(env, {
@@ -1067,7 +1069,7 @@ async function handleTailorPdf(request, env) {
       company,
       jobTitle,
     });
-    const { pdf, meta } = await generatePdf(env, { master, jd, ai, pages: body.pages });
+    const { pdf, meta } = await generatePdf(env, { master, jd, ai, pages: body.pages, company });
     const id = await storePdf(env, pdf, filename);
     await recordHistory(env, {
       status: 'ok',

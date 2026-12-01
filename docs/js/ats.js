@@ -5,7 +5,7 @@ import {
   TAXONOMY,
 } from './taxonomy.js';
 import { extractFocusAreas, focusCoverage } from './domain-focus.js';
-import { compactTitle, educationList, normalizeText, unique, withoutJuniorLevel } from './util.js';
+import { PAGE_NOISE_RE, compactTitle, educationList, normalizeText, unique, withoutJuniorLevel } from './util.js';
 
 const SECTION_RE = /^(?:required|requirements|must[ -]?have|minimum qualifications|basic qualifications|what you(?:'|’)?ll need|qualifications|preferred|preferred qualifications|nice[ -]?to[ -]?have|bonus points|bonus|about the role|the role|responsibilities|what you(?:'|’)?ll do)\b/i;
 
@@ -164,6 +164,7 @@ export function extractJobTitle(jd = '') {
   const lines = text
     .split(/\r?\n/)
     .map((line) => stripRecruiterNoise(line
+      .replace(PAGE_NOISE_RE, '')
       .replace(/^\s*(?:[-•](?=\s)|\*(?=\s)|\d+\.(?=\s))\s*/, '')
       .replace(/^\s*#{1,6}\s*/, '')
       .replace(/\*\*([^*\n]+)\*\*/g, '$1')
@@ -182,6 +183,7 @@ export function extractJobTitle(jd = '') {
     || '';
   let title = stripRecruiterNoise(explicit?.[1] || '') || known || fallback;
   title = stripRecruiterNoise(title)
+    .replace(PAGE_NOISE_RE, '')
     .replace(/^(?:job title|position|role)\s*[:\-–—]\s*/i, '')
     .split(/[|•]/)[0]
     .replace(/\s*[—–-]\s*(?:remote|hybrid|onsite|on-site|contract|full[ -]time|part[ -]time).*$/i, '')

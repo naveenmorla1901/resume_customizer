@@ -937,7 +937,7 @@ async function tailorResume() {
     if (state.settings.addJdKeywords !== false) {
       nextPlan = addJdKeywords(nextPlan, state.master, jd);
     }
-    nextPlan = applyFormat(nextPlan, state.master, jd, format, baseReport);
+    nextPlan = applyFormat(nextPlan, state.master, jd, format, baseReport, { company: state.settings.targetCompany || '' });
     nextPlan = scrubRecruiterNoise(nextPlan);
 
     updateLoading(format.pages === 1 ? 'Fitting the resume to one Letter page…' : 'Fitting the resume to two Letter pages…');
