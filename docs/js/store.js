@@ -1,4 +1,4 @@
-import { STARTER_MASTER } from './demo-data.js';
+import { CAMPBELL_EDUCATION, STARTER_MASTER } from './demo-data.js';
 import { DEFAULT_AI_SETTINGS } from './ai.js';
 import { RUNS_KEY } from './run-history.js';
 import { clearWorkerToken } from './worker-token.js';
@@ -61,9 +61,27 @@ export function starterMaster() {
   return JSON.parse(JSON.stringify(STARTER_MASTER));
 }
 
+/**
+ * One-time upgrade for the owner's saved master: add the in-progress M.S. in Data
+ * Science / AI (Campbellsville) as a grad-role-only education entry. Recorded in meta.migrations so a
+ * user who deletes the entry does not get it back.
+ */
+export function migrateMaster(master) {
+  if (!master || master.profile?.name !== STARTER_MASTER.profile.name) return master;
+  const done = master.meta?.migrations || [];
+  if (done.includes('campbellsville-msds')) return master;
+  const list = Array.isArray(master.education) ? [...master.education] : (master.education ? [master.education] : []);
+  if (!list.some((entry) => /campbell/i.test(entry?.school || ''))) list.push({ ...CAMPBELL_EDUCATION });
+  return { ...master, education: list, meta: { ...(master.meta || {}), migrations: [...done, 'campbellsville-msds'] } };
+}
+
 export function loadMaster() {
   const saved = read(KEYS.master, null);
-  if (saved && Array.isArray(saved.experience) && saved.experience.length) return saved;
+  if (saved && Array.isArray(saved.experience) && saved.experience.length) {
+    const migrated = migrateMaster(saved);
+    if (migrated !== saved) write(KEYS.master, migrated);
+    return migrated;
+  }
   return starterMaster();
 }
 

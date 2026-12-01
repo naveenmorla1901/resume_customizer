@@ -1,0 +1,366 @@
+/**
+ * One page or two? This module decides the resume format for a job and
+ * adapts a tailored plan to it.
+ *
+ *   Two pages (senior track): 5+ years required, or a senior title.
+ *   One page (early track):   under 5 years required, junior titles, and
+ *                             every grad / intern / entry-level role.
+ *
+ * Grad and intern roles also show education the master marks as
+ * `showFor: "early-career"` (for example an in-progress degree), because
+ * those postings screen on current enrollment.
+ */
+import { analyzeJd } from './ats.js';
+import { emphasizeSummaryText } from './emphasis.js';
+import { educationList, normalizeText, unique } from './util.js';
+import { shrinkSummary } from './tailor.js';
+
+export const PAGE_PREFERENCES = ['auto', '1', '2'];
+
+// The two-page summary claims the full experience; the one-page version
+// drops the oldest role, so it claims one year less.
+export const ONE_PAGE_YEARS = '4+';
+export const ONE_PAGE_MAX_ROLES = 3;
+export const ONE_PAGE_BULLETS = [4, 3, 2];
+export const ONE_PAGE_JD_LEAD = 2;
+export const ONE_PAGE_PROJECTS = 3;
+export const ONE_PAGE_PROJECT_BULLETS = 2;
+export const ONE_PAGE_SKILL_GROUPS = 5;
+export const ONE_PAGE_SKILL_ITEMS = 8;
+export const ONE_PAGE_SUMMARY_CHARS = 430;
+
+const GRAD_TITLE_RE = /\b(?:intern(?:ship)?s?|co-?op|new[ -]?grad(?:uate)?s?|graduate|grad|university|campus|early[ -]career|entry[ -]level|apprentice(?:ship)?|trainee|fellow(?:ship)?|student)\b/i;
+const GRAD_BODY_RE = /\b(?:internships?|summer intern|co-?op (?:program|term|student)|new[ -]grad(?:uate)?s?|recent (?:college |university )?graduates?|university (?:graduates?|grads?|hires?)|campus (?:hire|hiring|recruit\w*)|graduate (?:program|scheme|trainee)|early[ -]career (?:program|role|position|talent)|entry[ -]level (?:role|position|candidates?|opportunity)|class of 20\d\d|currently (?:enrolled|pursuing)|pursuing an? (?:bachelor'?s|master'?s|ms|m\.s\.|ph\.?d|graduate degree|degree)|enrolled in an? (?:accredited )?(?:bachelor'?s|master'?s|ms|ph\.?d|degree|graduate|university)|(?:expected|anticipated) graduation|graduating (?:in|between|by|before))\b/i;
+// "Mentor interns" or "lead entry-level analysts" is a senior duty, not a
+// signal that the role itself is for graduates.
+const MENTOR_RE = /\b(?:mentor(?:ing|s)?|coach(?:ing|es)?|lead(?:ing)?|manag(?:e|ing)|supervis(?:e|ing)|train(?:ing)?|hire|hiring)\s+(?:of\s+)?(?:and\s+\w+\s+)?(?:junior|entry[ -]level|interns?|new grads?|early[ -]career)\b[^.\n]*/gi;
+const SENIOR_TITLE_RE = /\b(?:senior|sr\.?|staff|principal|lead|manager|director|head|architect|vp|chief)\b/i;
+const JUNIOR_TITLE_RE = /\b(?:junior|jr\.?|associate|level\s*(?:1|i)|i)\s*$|\b(?:junior|jr\.?)\b/i;
+
+/**
+ * Minimum years of experience the job asks for, or null. Only numbers next
+ * to "experience" count, so "founded 30 years ago" is ignored. With several
+ * requirements ("5+ years with a BS or 3+ with an MS") the lowest wins.
+ */
+export function requiredYears(jd = '') {
+  const text = String(jd || '').replace(/–|—/g, '-');
+  const re = /(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|to|or)\s*(\d{1,2})\s*\+?\s*)?(?:years?|yrs?)\b(?=([^.\n;]{0,70}))/gi;
+  const found = [];
+  let match;
+  while ((match = re.exec(text))) {
+    const before = text.slice(Math.max(0, match.index - 40), match.index);
+    const after = match[3] || '';
+    if (!/experience|exp\b|industry|professional|hands[- ]on|working (?:with|in)|track record/i.test(`${before} ${after}`)) continue;
+    const value = Number(match[1]);
+    if (value > 0 && value <= 25) found.push(value);
+  }
+  return found.length ? Math.min(...found) : null;
+}
+
+export function gradSignal(jd = '', title = '') {
+  if (GRAD_TITLE_RE.test(title)) return { grad: true, why: `the title "${title}" is a grad / intern / early-career role` };
+  const body = String(jd || '').replace(MENTOR_RE, ' ');
+  const match = body.match(GRAD_BODY_RE);
+  if (match) return { grad: true, why: `the posting mentions "${match[0]}"` };
+  return { grad: false, why: '' };
+}
+
+/**
+ * Decide the format. `ai` is DeepSeek's opinion ({ pages, grad_role,
+ * reason }); it only decides when the posting itself gives no clear signal.
+ */
+export function decideLayout({ jd = '', report = null, preference = 'auto', ai = null } = {}) {
+  const analysis = report || analyzeJd(jd);
+  const title = normalizeText(analysis.title || '');
+  const years = requiredYears(jd);
+  const senior = SENIOR_TITLE_RE.test(title);
+  const signal = gradSignal(jd, title);
+  let grad = signal.grad && !(senior && !GRAD_TITLE_RE.test(title)) && !(years !== null && years >= 5);
+  const reasons = [];
+  if (grad) reasons.push(signal.why);
+  if (!grad && ai?.grad_role === true && !senior && !(years !== null && years >= 5)) {
+    grad = true;
+    reasons.push(`DeepSeek read it as a grad / intern role${ai.reason ? ` (${String(ai.reason).slice(0, 140)})` : ''}`);
+  }
+
+  let pages;
+  let source = 'auto';
+  const pref = String(preference || 'auto');
+  if (pref === '1' || pref === '2') {
+    pages = Number(pref);
+    source = 'manual';
+    reasons.unshift(`Resume length is set to ${pages === 1 ? 'one page' : 'two pages'} in the tailoring options`);
+  } else if (grad) {
+    pages = 1;
+  } else if (years !== null) {
+    pages = years < 5 ? 1 : 2;
+    reasons.push(`the job asks for ${years}+ years of experience`);
+  } else if (senior) {
+    pages = 2;
+    reasons.push(`"${title}" is a senior-level title`);
+  } else if (JUNIOR_TITLE_RE.test(title)) {
+    pages = 1;
+    reasons.push(`"${title}" is a junior-level title`);
+  } else if (ai && (Number(ai.pages) === 1 || Number(ai.pages) === 2)) {
+    pages = Number(ai.pages);
+    source = 'ai';
+    reasons.push(`DeepSeek recommended ${pages === 1 ? 'one page' : 'two pages'}${ai.reason ? `: ${String(ai.reason).slice(0, 160)}` : ''}`);
+  } else {
+    pages = 2;
+    reasons.push('the posting gives no experience requirement, so the full two-page resume is kept');
+  }
+  return { pages, grad, years, title, source, reasons: unique(reasons.filter(Boolean)) };
+}
+
+export function describeDecision(format) {
+  if (!format) return '';
+  const what = format.pages === 1 ? 'a one-page resume' : 'the two-page resume';
+  const why = (format.reasons || []).join('; ');
+  const grad = format.grad ? ' Added the in-progress degree to Education because this is a grad / intern role.' : '';
+  return `Chose ${what}${why ? ` because ${why}` : ''}.${grad}`;
+}
+
+/** Education entries to show for this format. */
+export function educationFor(master = {}, format = null) {
+  const grad = Boolean(format?.grad);
+  return educationList(master.education)
+    .filter((entry) => entry.showFor !== 'early-career' || grad)
+    .map((entry) => (format?.pages === 1 ? { ...entry, coursework: '' } : entry));
+}
+
+function titleCaseSchool(value = '') {
+  return String(value)
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (c) => c.toUpperCase())
+    .replace(/\b(Of|And|At|The|In)\b/g, (w) => w.toLowerCase())
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+/** "Currently pursuing an M.S. in AI at Campbell University (expected Apr 2028)." */
+export function enrollmentSentence(master = {}, format = null) {
+  if (!format?.grad) return '';
+  const entry = educationList(master.education).find((item) => item.inProgress || item.showFor === 'early-career');
+  if (!entry?.degree || !entry.school) return '';
+  const school = titleCaseSchool(String(entry.school).split(',')[0]);
+  const end = String(entry.dates || '').split(/\s*[-–—]\s*/)[1]?.replace(/\(.*?\)/g, '').trim();
+  const article = /^[aeiouAEIOU]|^M\.S\.|^MS\b|^M\.Sc/.test(entry.degree) ? 'an' : 'a';
+  return `Currently pursuing ${article} **${entry.degree}** at ${school}${end ? ` (expected ${end})` : ''}.`;
+}
+
+export function setSummaryYears(summary = '', years = ONE_PAGE_YEARS) {
+  return String(summary || '').replace(/\b\d{1,2}\s*\+?\s*(years?|yrs?)\b/i, `${years} years`);
+}
+
+// Sentences a recruiter gets the least from, dropped first when the summary
+// must shrink. The opening sentence (title, years, domains) always stays.
+const LOW_VALUE_SENTENCES = [
+  /^(?:Targeting|Core strengths)\b/i,
+  /^Most recently\b/i,
+  /^Working knowledge\b/i,
+];
+
+export function trimSummary(summary = '', maxChars = ONE_PAGE_SUMMARY_CHARS) {
+  let sentences = normalizeText(summary).split(/(?<=[.!?])\s+(?=[A-Z*])/);
+  const length = () => sentences.join(' ').length;
+  for (const pattern of LOW_VALUE_SENTENCES) {
+    if (length() <= maxChars) break;
+    const index = sentences.findIndex((sentence, i) => i > 0 && pattern.test(sentence.replace(/\*\*/g, '')));
+    if (index > 0) sentences.splice(index, 1);
+  }
+  return shrinkSummary(sentences.join(' '), maxChars);
+}
+
+function bulletKey(text = '') {
+  return normalizeText(String(text).replace(/\*\*/g, '')).toLowerCase();
+}
+
+const STOP = new Set(['with', 'and', 'the', 'for', 'across', 'using', 'into', 'from', 'that', 'this', 'over', 'their', 'enabling', 'supporting', 'support', 'data', 'built', 'developed', 'designed', 'maintained', 'leveraging']);
+
+function contentWords(text = '') {
+  return new Set(String(text).replace(/\*\*/g, '').toLowerCase().match(/[a-z][a-z0-9+#/.-]{3,}/g)?.filter((w) => !STOP.has(w)) || []);
+}
+
+function overlap(a, b) {
+  const x = contentWords(a);
+  const y = contentWords(b);
+  if (!x.size || !y.size) return 0;
+  let shared = 0;
+  for (const word of x) if (y.has(word)) shared += 1;
+  return shared / Math.min(x.size, y.size);
+}
+
+function metricsOf(text = '') {
+  return (String(text).replace(/\*\*/g, '').match(/\d[\d,.]*\s*(?:\+|%|x\b|X\b)?/g) || []).map((m) => m.replace(/\s+/g, ''));
+}
+
+/**
+ * Remove a role's own bullets that restate a JD-led bullet, and stop one
+ * metric ("50,000+") from appearing in more than two bullets. A recruiter
+ * reads repetition as padding.
+ */
+export function dedupeRoleBullets(bullets = [], jdLead = 0, { maxMetricUses = 2 } = {}) {
+  const lead = bullets.slice(0, jdLead);
+  const own = bullets.slice(jdLead);
+  const uses = new Map();
+  const count = (text) => metricsOf(text).forEach((m) => uses.set(m, (uses.get(m) || 0) + 1));
+  lead.forEach(count);
+  const keptOwn = [];
+  const dropped = [];
+  for (const bullet of own) {
+    const repeats = lead.some((item) => overlap(item, bullet) >= 0.5);
+    const overused = metricsOf(bullet).some((m) => (uses.get(m) || 0) >= maxMetricUses);
+    if (repeats || overused) {
+      dropped.push(bullet);
+      continue;
+    }
+    count(bullet);
+    keptOwn.push(bullet);
+  }
+  // Never leave the role with fewer of its own bullets than one.
+  if (!keptOwn.length && dropped.length) keptOwn.push(dropped.shift());
+  return { bullets: [...lead, ...keptOwn, ...dropped], kept: lead.length + keptOwn.length, dropped: dropped.length };
+}
+
+/**
+ * Put back any JD tool the master's skills section has but the tailored
+ * skills lost (DeepSeek sometimes drops "AWS" while trimming groups).
+ */
+export function ensureJdSkills(skills = [], master = {}, keywords = [], limit = 6) {
+  const groups = (skills || []).map((group) => ({ label: group.label, items: [...(group.items || [])] }));
+  const present = (re) => groups.some((group) => group.items.some((item) => re.test(item)));
+  const added = [];
+  const ranked = keywords.filter((k) => k.score !== false).sort((a, b) => (b.weight || 0) - (a.weight || 0));
+  for (const keyword of ranked) {
+    if (added.length >= limit) break;
+    const re = new RegExp(`(?<![A-Za-z0-9])${keyword.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'i');
+    if (present(re)) continue;
+    for (const source of master.skills || []) {
+      const item = (source.items || []).find((value) => re.test(value));
+      if (!item) continue;
+      const word = source.label.split(/\W+/)[0].toLowerCase();
+      const target = groups.find((group) => group.label === source.label)
+        || groups.find((group) => word && group.label.toLowerCase().includes(word))
+        || (groups.push({ label: source.label, items: [] }), groups[groups.length - 1]);
+      target.items.unshift(item);
+      added.push(item);
+      break;
+    }
+  }
+  return { skills: groups, added };
+}
+
+/** Keep the JD's best-matched skill groups and items for a one-page layout. */
+export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE_SKILL_GROUPS, maxItems = ONE_PAGE_SKILL_ITEMS } = {}) {
+  // Whole-word matches only: "SQL" must not count "PostgreSQL" or "MySQL".
+  const terms = keywords
+    .filter((k) => k.score !== false)
+    .map((k) => ({
+      weight: (Number(k.weight) || 1) * (k.required ? 1.5 : 1),
+      re: new RegExp(`(?<![a-z0-9])${k.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i'),
+    }));
+  const score = (item) => terms.reduce((sum, term) => sum + (term.re.test(String(item)) ? term.weight : 0), 0);
+  const groups = (skills || []).map((group, index) => {
+    const items = group.items || [];
+    const matched = items.filter((item) => score(item) > 0).sort((a, b) => score(b) - score(a));
+    const rest = items.filter((item) => score(item) === 0);
+    // Added JD keywords sit right after the matched items in their group.
+    return {
+      label: group.label,
+      items: [...matched, ...rest].slice(0, maxItems),
+      hits: matched.reduce((sum, item) => sum + score(item), 0),
+      index,
+    };
+  });
+  const keepFirst = groups.filter((g) => g.label === 'Languages' || g.label === 'Additional Skills');
+  const ranked = groups
+    .filter((g) => !keepFirst.includes(g))
+    .sort((a, b) => b.hits - a.hits || a.index - b.index);
+  return [...keepFirst, ...ranked]
+    .filter((g) => g.items.length)
+    .slice(0, maxGroups)
+    .sort((a, b) => a.index - b.index)
+    .map(({ label, items }) => ({ label, items }));
+}
+
+/**
+ * Apply the chosen format to a tailored plan. Runs after the title, JD
+ * bullet, and keyword passes and before the page fitter.
+ */
+export function applyFormat(plan, master, jd, format, report = null) {
+  const keywords = (report || analyzeJd(jd)).keywords || [];
+  const next = { ...plan, format: { ...format }, notes: [...(plan.notes || [])] };
+  let summary = normalizeText(plan.summary || '');
+
+  // Both formats: no repeated latest-role bullets, and no lost JD tools.
+  let deduped = 0;
+  next.experience = (plan.experience || []).map((role, index) => {
+    if (index !== 0 || !role.jdLead) return role;
+    const result = dedupeRoleBullets(role.bullets || [], role.jdLead);
+    deduped = result.dropped;
+    return { ...role, bullets: format.pages === 1 ? result.bullets.slice(0, result.kept) : result.bullets };
+  });
+  if (deduped) {
+    next.notes.push(`Moved ${deduped} latest-role bullet${deduped === 1 ? '' : 's'} that repeated a job-description bullet or metric ${format.pages === 1 ? 'off the page' : 'to the end of the role'}.`);
+  }
+  const ensured = ensureJdSkills(plan.skills || [], master, keywords);
+  next.skills = ensured.skills;
+  if (ensured.added.length) {
+    next.notes.push(`Kept ${ensured.added.join(', ')} in Skills because the job asks for ${ensured.added.length === 1 ? 'it' : 'them'} and your master resume has ${ensured.added.length === 1 ? 'it' : 'them'}.`);
+  }
+
+  if (format.pages === 1) {
+    const roles = master.experience || [];
+    const keep = roles.slice(0, ONE_PAGE_MAX_ROLES).map((role) => role.id);
+    const omitted = roles.slice(ONE_PAGE_MAX_ROLES);
+    next.format.omitRoles = omitted.map((role) => role.id);
+    next.experience = next.experience
+      .filter((role) => keep.includes(role.id))
+      .map((role) => {
+        const index = keep.indexOf(role.id);
+        const cap = ONE_PAGE_BULLETS[index] ?? 2;
+        const seen = new Set();
+        let bullets = (role.bullets || []).filter((b) => {
+          const key = bulletKey(b);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        if (index === 0 && bullets.length < cap) {
+          // De-duplication left room: refill from the role's other master
+          // bullets that do not repeat anything already shown.
+          const source = roles.find((item) => item.id === role.id)?.bullets || [];
+          const refill = dedupeRoleBullets([...bullets, ...source], bullets.length);
+          bullets = refill.bullets.slice(0, refill.kept);
+        }
+        return { ...role, bullets: bullets.slice(0, cap), jdLead: Math.min(role.jdLead || 0, cap) };
+      });
+    next.projects = (plan.projects || [])
+      .slice(0, ONE_PAGE_PROJECTS)
+      .map((project) => ({ ...project, bullets: (project.bullets || []).slice(0, ONE_PAGE_PROJECT_BULLETS) }));
+    const kept = next.projects
+      .map((selected) => (master.projects || []).find((project) => project.id === selected.id)?.name)
+      .filter(Boolean);
+    next.notes = next.notes.map((note) => (
+      /^Selected .+ from the project library/.test(note) && kept.length
+        ? `Selected ${kept.join(', ')} from the project library and ordered them by relevance.`
+        : note
+    ));
+    next.skills = compactSkills(next.skills, keywords);
+    next.certifications = [];
+    summary = setSummaryYears(summary, ONE_PAGE_YEARS);
+    if (omitted.length) {
+      next.notes.push(`One-page format: left out ${omitted.map((role) => `${role.title} (${role.company})`).join(', ')}, coursework, and certifications, kept the ${ONE_PAGE_PROJECTS > 2 ? 'two or three' : 'two'} most relevant projects, and said ${ONE_PAGE_YEARS} years in the summary.`);
+    }
+  }
+
+  const enrollment = enrollmentSentence(master, format);
+  if (enrollment) {
+    const budget = (format.pages === 1 ? ONE_PAGE_SUMMARY_CHARS : 600) - enrollment.length - 1;
+    summary = `${trimSummary(summary, Math.max(220, budget))} ${enrollment}`;
+  } else if (format.pages === 1) {
+    summary = trimSummary(summary, ONE_PAGE_SUMMARY_CHARS);
+  }
+  next.summary = emphasizeSummaryText(summary, keywords, format.pages === 1 ? 4 : 5);
+  next.notes.unshift(describeDecision(format));
+  return next;
+}

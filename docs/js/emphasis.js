@@ -101,6 +101,49 @@ export function emphasizeBullets(bullets = [], keywords = [], maxBold = MAX_BOLD
   });
 }
 
+/**
+ * Bold the job's most important terms in one block of text (the summary).
+ * Required terms are bolded before preferred ones, then by weight. The
+ * opening role phrase ("Machine Learning Engineer with …") is left plain so
+ * the title reads as a title, not a keyword list.
+ */
+export function emphasizeSummaryText(summary = '', keywords = [], maxBold = 5) {
+  const value = String(summary || '');
+  if (!value) return value;
+  const opening = value.match(/^[^.]{2,90}?\s+with\s+/i);
+  const head = opening ? opening[0] : '';
+  let body = value.slice(head.length);
+  let boldCount = countBold(body);
+  if (boldCount >= maxBold) return value;
+
+  const byName = new Map(TAXONOMY.map((term) => [term.name, term]));
+  const ordered = keywords
+    .filter((keyword) => keyword.score !== false && byName.has(keyword.name))
+    .sort((a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)) || (b.weight || 0) - (a.weight || 0))
+    .map((keyword) => byName.get(keyword.name))
+    .filter((term) => !term.short && term.name.length >= 3);
+  // "Working knowledge of …" lists keywords added from the JD, not proven
+  // strengths; never draw a recruiter's eye to them.
+  const sentences = body.split(/(?<=[.!?])\s+(?=[A-Z*])/);
+  const eligible = (sentence) => !/^(?:\*\*)?Working knowledge\b/i.test(sentence);
+  for (const term of ordered) {
+    if (boldCount >= maxBold) break;
+    const regex = termRegex(term);
+    if (!regex) continue;
+    // Skip a term that is already bold somewhere in the summary.
+    if (sentences.some((s) => splitBold(s).some((segment) => segment.bold && countTerm(segment.text, term)))) continue;
+    const index = sentences.findIndex((s) => eligible(s)
+      && countTerm(splitBold(s).filter((segment) => !segment.bold).map((segment) => segment.text).join(' '), term));
+    if (index < 0) continue;
+    const next = boldFirstOutsideBold(sentences[index], regex);
+    if (next !== sentences[index]) {
+      sentences[index] = next;
+      boldCount += 1;
+    }
+  }
+  return `${head}${sentences.join(' ')}`;
+}
+
 export function emphasizePlan(plan = {}, report = null) {
   const keywords = report?.keywords || [];
   if (!keywords.length || !Array.isArray(plan.experience)) return plan;

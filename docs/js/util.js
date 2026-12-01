@@ -247,3 +247,12 @@ export function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/**
+ * The master stores education as one object (older imports) or a list of
+ * entries. Always work with the list form.
+ */
+export function educationList(education) {
+  if (Array.isArray(education)) return education.filter((entry) => entry && (entry.school || entry.degree));
+  return education && (education.school || education.degree) ? [education] : [];
+}

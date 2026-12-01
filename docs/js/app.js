@@ -15,6 +15,7 @@ import { createDocxBlob } from './docx-export.js';
 import { importResumeFile } from './docx-import.js';
 import { emphasizePlan } from './emphasis.js';
 import { SAFETY_PX, basePlan, fitPlan } from './fit.js';
+import { ONE_PAGE_JD_LEAD, applyFormat, decideLayout } from './layout-mode.js';
 import {
   applyResumeFill,
   getPlainText,
@@ -229,9 +230,12 @@ function scalePreview() {
   scaleNode.style.width = `${Math.round(naturalWidth * scale)}px`;
   scaleNode.style.height = `${Math.round(naturalHeight * scale)}px`;
   scaleNode.style.overflow = 'hidden';
-  scaleNode.style.transform = `scale(${scale})`;
-  scaleNode.style.transformOrigin = 'top left';
+  // The wrapper takes the scaled size; only the mount is scaled. Scaling the
+  // already-shrunk wrapper clipped the right side and bottom of the page.
+  scaleNode.style.transform = 'none';
   mount.style.width = `${naturalWidth}px`;
+  mount.style.transform = `scale(${scale})`;
+  mount.style.transformOrigin = 'top left';
 }
 
 function updatePreviewStatus(displayPlan, measurement) {
@@ -242,9 +246,12 @@ function updatePreviewStatus(displayPlan, measurement) {
   const fitted = displayPlan.fitInfo ? Boolean(displayPlan.fitInfo.fitted) : pagesFit;
   const badge = $('fit-status');
 
-  $('page-status').textContent = 'Two Letter pages';
+  const onePage = displayPlan.format?.pages === 1;
+  $('page-status').textContent = onePage
+    ? `One Letter page${displayPlan.format?.grad ? ' · grad role' : ''}`
+    : 'Two Letter pages';
   if (fitted) {
-    setBadge(badge, displayPlan.source === 'base' ? 'Original fit' : 'Fits two pages', 'badge-good');
+    setBadge(badge, displayPlan.source === 'base' ? 'Original fit' : onePage ? 'Fits one page' : 'Fits two pages', 'badge-good');
   } else {
     setBadge(badge, 'Needs a trim', 'badge-warn');
   }
@@ -446,12 +453,13 @@ function describeFit(fitInfo) {
   if (changes.groupsDropped) bits.push(`removed ${changes.groupsDropped} lower-priority skill group${changes.groupsDropped === 1 ? '' : 's'}`);
   if (changes.certsTrimmed) bits.push(`trimmed ${changes.certsTrimmed} certification${changes.certsTrimmed === 1 ? '' : 's'}`);
 
+  const pages = fitInfo.pages === 1 ? 'one page' : 'two pages';
   if (!bits.length) {
     return fitInfo.fitted
-      ? 'All master content fit on two pages; the plan only reordered and emphasized existing content.'
+      ? `The selected content fit on ${pages}; the plan only reordered and emphasized existing content.`
       : 'The content is still tight. Import a shorter master resume or remove a project before exporting.';
   }
-  return `To keep two pages: ${bits.join(', ')}. The preview and the DOCX use the same plan.`;
+  return `To keep ${pages}: ${bits.join(', ')}. The preview and the DOCX use the same plan.`;
 }
 
 function renderNotes(displayPlan) {
@@ -603,6 +611,7 @@ function syncSettingsUi() {
   $('setting-mirror-title').checked = settings.mirrorJobTitle !== false;
   $('setting-lead-bullets').checked = settings.leadWithJdBullets !== false;
   $('ai-toggle').checked = Boolean(settings.useAI);
+  if ($('page-mode')) $('page-mode').value = settings.pageMode || 'auto';
   updateAiHint();
   updateMasterCard();
 }
@@ -850,6 +859,7 @@ function attachFitInfo(plan, fit) {
     fitted: fit.fitted,
     safety: fit.safety,
     changes: fit.changes,
+    pages: fit.pages || 2,
     at: new Date().toISOString(),
   };
   return plan;
@@ -877,6 +887,11 @@ async function tailorResume() {
   try {
     const baseReport = buildAtsReport(state.master, jd);
     const wantsAi = $('ai-toggle').checked && hasAiAccess(state.settings);
+    const pageMode = $('page-mode')?.value || state.settings.pageMode || 'auto';
+    state.settings.pageMode = pageMode;
+    // Decide one or two pages from the posting first, so DeepSeek writes for
+    // the right space. DeepSeek's own view only decides unclear postings.
+    let format = decideLayout({ jd, report: baseReport, preference: pageMode });
     let nextPlan;
 
     if (wantsAi) {
@@ -888,7 +903,11 @@ async function tailorResume() {
           report: baseReport,
           settings: state.settings,
           signal: state.abort.signal,
+          format,
         });
+        if (nextPlan.aiFormat) {
+          format = decideLayout({ jd, report: baseReport, preference: pageMode, ai: nextPlan.aiFormat });
+        }
       } catch (error) {
         if (state.abort.signal.aborted) {
           toast('Tailoring cancelled.', '');
@@ -913,14 +932,15 @@ async function tailorResume() {
       nextPlan = mirrorJobTitle(nextPlan, state.master, jd);
     }
     if (state.settings.leadWithJdBullets !== false) {
-      nextPlan = leadLatestRoleWithJd(nextPlan, state.master, jd);
+      nextPlan = leadLatestRoleWithJd(nextPlan, state.master, jd, format.pages === 1 ? { limit: ONE_PAGE_JD_LEAD } : {});
     }
     if (state.settings.addJdKeywords !== false) {
       nextPlan = addJdKeywords(nextPlan, state.master, jd);
     }
+    nextPlan = applyFormat(nextPlan, state.master, jd, format, baseReport);
     nextPlan = scrubRecruiterNoise(nextPlan);
 
-    updateLoading('Fitting the resume to two Letter pages…');
+    updateLoading(format.pages === 1 ? 'Fitting the resume to one Letter page…' : 'Fitting the resume to two Letter pages…');
     await nextFrame();
     const fit = fitPlan(state.master, nextPlan, $('measure-stage'));
     const fittedPlan = attachFitInfo(fit.plan, fit);
@@ -965,7 +985,7 @@ async function tailorResume() {
 
     const stats = planStats(fittedPlan);
     const source = fittedPlan.source === 'deepseek' ? 'DeepSeek' : 'Local tailoring';
-    const fitText = fit.fitted ? 'fits two pages' : 'is still tight';
+    const fitText = fit.fitted ? `fits ${fit.pages === 1 ? 'one page' : 'two pages'}` : 'is still tight';
     toast(`${source}: ${stats.experience} experience bullets, ${stats.projects} project bullets, ${stats.groups} skill groups. Preview ${fitText}.`, fit.fitted ? 'success' : 'error');
   } catch (error) {
     console.error(error);
@@ -993,7 +1013,7 @@ function ensurePlanFits() {
   savePlan(state.plan);
   renderPreview();
   renderNotes(state.plan);
-  toast('A few lower-priority details were trimmed so Word stays on two pages.', '');
+  toast(`A few lower-priority details were trimmed so Word stays on ${state.plan.format?.pages === 1 ? 'one page' : 'two pages'}.`, '');
   return fit.fitted;
 }
 
@@ -1274,6 +1294,11 @@ function bindEvents() {
       jdTokenInput.focus();
     });
   }
+  $('page-mode')?.addEventListener('change', () => {
+    state.settings = { ...state.settings, pageMode: $('page-mode').value };
+    saveSettings(state.settings);
+    if (state.plan && state.plan.source !== 'base') toast('Tailor again to apply the new resume length.', '');
+  });
   $('ai-toggle').addEventListener('change', () => {
     state.settings = { ...state.settings, useAI: $('ai-toggle').checked };
     saveSettings(state.settings);

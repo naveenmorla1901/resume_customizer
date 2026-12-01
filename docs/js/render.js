@@ -1,4 +1,4 @@
-import { escapeHtml, markdownToHtml } from './util.js';
+import { educationList, escapeHtml, markdownToHtml } from './util.js';
 import { materializePlan, resumePlainText } from './tailor.js';
 
 function contactHtml(profile = {}) {
@@ -67,28 +67,77 @@ function pageOne(data, layout) {
   </div></div>`;
 }
 
+function skillsHtml(groups = []) {
+  return `<div class="resume-skills">${groups.map((group) => {
+    const separator = group.label.toLowerCase() === 'cloud' ? ' • ' : ', ';
+    return `<div class="skill-group"><strong>${escapeHtml(group.label)}:</strong> ${escapeHtml((group.items || []).join(separator))}</div>`;
+  }).join('')}</div>`;
+}
+
+function educationHtml(education, { compact = false } = {}) {
+  return educationList(education).map((edu) => {
+    if (compact) {
+      // One line per degree: "SCHOOL, Degree ........ dates".
+      const degree = edu.degree ? `<span class="education-inline-degree">, ${escapeHtml(edu.degree)}</span>` : '';
+      return `<div class="education-block"><div class="job-title education-title"><span class="job-left">${escapeHtml(edu.school || '')}${degree}</span><span class="job-dates">${escapeHtml(edu.dates || '')}</span></div></div>`;
+    }
+    return `<div class="education-block">
+      <div class="job-title education-title"><span class="job-left">${escapeHtml(edu.school || '')}</span><span class="job-dates">${escapeHtml(edu.dates || '')}</span></div>
+      ${edu.degree ? `<div class="education-degree">${escapeHtml(edu.degree)}</div>` : ''}
+      ${edu.coursework ? `<div class="education-coursework"><strong>Coursework:</strong> ${escapeHtml(edu.coursework)}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function certificationsHtml(certs = []) {
+  if (!certs.length) return '';
+  return `${sectionTitle('ACCOMPLISHMENTS / CERTIFICATIONS')}
+    ${bulletsHtml(certs.map((cert) => cert.org ? `**${cert.org}:** ${cert.items}` : cert.items))}`;
+}
+
 function pageTwo(data, layout) {
-  const groups = data.skills || [];
-  const edu = data.education || {};
   const projects = data.projects || [];
-  const certs = data.certifications || [];
   return `<div class="resume-page" data-page="2"${layoutStyle(layout, 2)}><div class="page-inner">
     ${sectionTitle('PROJECTS', 'section-title-first')}
     ${projects.map((project) => `${projectTitleHtml(project)}${bulletsHtml(project.bullets)}`).join('')}
     ${sectionTitle('TECHNICAL SKILLS')}
-    <div class="resume-skills">${groups.map((group) => {
-      const separator = group.label.toLowerCase() === 'cloud' ? ' • ' : ', ';
-      return `<div class="skill-group"><strong>${escapeHtml(group.label)}:</strong> ${escapeHtml((group.items || []).join(separator))}</div>`;
-    }).join('')}</div>
+    ${skillsHtml(data.skills || [])}
     ${sectionTitle('EDUCATION')}
-    <div class="education-block">
-      <div class="job-title education-title"><span class="job-left">${escapeHtml(edu.school || '')}</span><span class="job-dates">${escapeHtml(edu.dates || '')}</span></div>
-      ${edu.degree ? `<div class="education-degree">${escapeHtml(edu.degree)}</div>` : ''}
-      ${edu.coursework ? `<div class="education-coursework"><strong>Coursework:</strong> ${escapeHtml(edu.coursework)}</div>` : ''}
-    </div>
-    ${sectionTitle('ACCOMPLISHMENTS / CERTIFICATIONS')}
-    ${bulletsHtml(certs.map((cert) => cert.org ? `**${cert.org}:** ${cert.items}` : cert.items))}
+    ${educationHtml(data.education)}
+    ${certificationsHtml(data.certifications || [])}
   </div></div>`;
+}
+
+/**
+ * One Letter page: compact header (name sits higher), then Summary,
+ * Experience, Projects, Skills, Education. For grad / intern roles Education
+ * moves up under the summary, because those postings screen on enrollment.
+ */
+function onePage(data, layout) {
+  const roles = data.experience || [];
+  const projects = data.projects || [];
+  const education = `${sectionTitle('EDUCATION')}${educationHtml(data.education, { compact: true })}`;
+  return `<div class="resume-page one-page" data-page="1"${layoutStyle(layout, 1)}><div class="page-inner">
+    <div class="resume-name">${escapeHtml(data.profile?.name || '')}</div>
+    ${contactHtml(data.profile)}
+    ${sectionTitle('PROFESSIONAL SUMMARY')}
+    <p class="resume-summary">${markdownToHtml(data.summary || '')}</p>
+    ${data.format?.grad ? education : ''}
+    ${sectionTitle('WORK EXPERIENCE')}
+    ${roles.map((role) => `${jobTitleHtml(role)}${bulletsHtml(role.bullets)}`).join('')}
+    ${projects.length ? sectionTitle('PROJECTS') : ''}
+    ${projects.map((project) => `${projectTitleHtml(project)}${bulletsHtml(project.bullets)}`).join('')}
+    ${sectionTitle('TECHNICAL SKILLS')}
+    ${skillsHtml(data.skills || [])}
+    ${data.format?.grad ? '' : education}
+    ${certificationsHtml(data.certifications || [])}
+  </div></div>`;
+}
+
+function pagesHtml(data, layout) {
+  return data.format?.pages === 1
+    ? onePage(data, layout)
+    : `${pageOne(data, layout)}${pageTwo(data, layout)}`;
 }
 
 function pageHeight(page) {
@@ -168,7 +217,7 @@ export function applyResumeFill(container, opts = {}) {
 export function renderResume(container, master, plan, opts = {}) {
   const data = materializePlan(master, plan);
   const layout = opts.includeLayout ? plan?.layout : null;
-  container.innerHTML = `<div class="resume-pages">${pageOne(data, layout)}${pageTwo(data, layout)}</div>`;
+  container.innerHTML = `<div class="resume-pages">${pagesHtml(data, layout)}</div>`;
   return measureResume(container, data);
 }
 
@@ -178,7 +227,8 @@ export function measureResume(container) {
     ...pageHeight(page),
   }));
   const page1 = pages.find((p) => p.page === 1) || { overflow: 0 };
-  const page2 = pages.find((p) => p.page === 2) || { overflow: 0 };
+  // A one-page resume has no second page; treat it as empty, not overflowing.
+  const page2 = pages.find((p) => p.page === 2) || { available: 0, height: 0, overflow: -Infinity, missing: true };
   return {
     pages,
     page1,
@@ -189,7 +239,7 @@ export function measureResume(container) {
 
 export function renderResumeHtml(master, plan) {
   const data = materializePlan(master, plan);
-  return `<div class="resume-pages">${pageOne(data, data.layout)}${pageTwo(data, data.layout)}</div>`;
+  return `<div class="resume-pages">${pagesHtml(data, data.layout)}</div>`;
 }
 
 export function getPlainText(master, plan) {

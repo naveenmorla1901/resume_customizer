@@ -141,7 +141,73 @@ function reducePageTwo(plan, changes, state) {
  * small safety margin. The same plan is then used for the DOCX, so Word
  * does not create a third page from a last-line overflow.
  */
+function popBullet(list, min) {
+  if ((list?.bullets || []).length > min) {
+    list.bullets.pop();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * One-page reductions, cheapest loss first: summary length, the third
+ * project, older-role bullets, skill items and groups, then the latest role
+ * and project bullets. The latest role always keeps its JD-led bullets plus
+ * at least one of its own.
+ */
+function reduceOnePage(plan, changes, state) {
+  const roles = plan.experience || [];
+  const projects = plan.projects || [];
+  const step = [
+    () => shrinkOnce(plan, 330) && (changes.summaryTrimmed += 1),
+    () => roles[2] && popBullet(roles[2], 2) && (changes.experienceTrimmed += 1),
+    () => projects.length > 2 && projects.pop() && (changes.projectsDropped += 1),
+    () => roles[1] && popBullet(roles[1], 2) && (changes.experienceTrimmed += 1),
+    () => state.skillsCap > 7 && trimSkills(plan, 7, 5, changes) && (state.skillsCap = 7),
+    () => roles[0] && popBullet(roles[0], Math.max(3, (roles[0].jdLead || 0) + 1)) && (changes.experienceTrimmed += 1),
+    () => reduceProjectBullets(plan, 1, changes),
+    () => (plan.skills || []).length > 4 && (plan.skills = plan.skills.slice(0, 4)) && (changes.groupsDropped += 1),
+    () => roles[2] && popBullet(roles[2], 1) && (changes.experienceTrimmed += 1),
+    () => shrinkOnce(plan, 260) && (changes.summaryTrimmed += 1),
+    () => state.skillsCap > 6 && trimSkills(plan, 6, 4, changes) && (state.skillsCap = 6),
+    () => roles[1] && popBullet(roles[1], 1) && (changes.experienceTrimmed += 1),
+    () => roles[0] && popBullet(roles[0], Math.max(2, (roles[0].jdLead || 0))) && (changes.experienceTrimmed += 1),
+  ];
+  return step.some((fn) => Boolean(fn()));
+}
+
+export function fitOnePage(master, inputPlan, stage, opts = {}) {
+  const plan = clone(inputPlan);
+  plan.certifications = plan.certifications || [];
+  const changes = {
+    summaryTrimmed: 0, experienceTrimmed: 0, rolesDropped: 0, projectBulletsTrimmed: 0,
+    projectsDropped: 0, skillsTrimmed: 0, groupsDropped: 0, certsTrimmed: 0,
+  };
+  const safety = opts.safety ?? SAFETY_PX;
+  const state = { skillsCap: 99 };
+  let measurement = renderResume(stage, master, plan);
+  let guard = 0;
+  while (!fitsPage(measurement.page1, safety) && guard < 60) {
+    guard += 1;
+    if (!reduceOnePage(plan, changes, state)) break;
+    measurement = renderResume(stage, master, plan);
+  }
+  const fitted = fitsPage(measurement.page1, safety);
+  return {
+    plan,
+    measurement,
+    fitted,
+    changes,
+    safety,
+    pages: 1,
+    summary: fitted
+      ? 'Fits on one page with a small safety margin.'
+      : 'Still tight for one page. Switch Resume length to two pages or trim content.',
+  };
+}
+
 export function fitPlan(master, inputPlan, stage, opts = {}) {
+  if (inputPlan?.format?.pages === 1) return fitOnePage(master, inputPlan, stage, opts);
   const plan = clone(inputPlan);
   plan.certifications = plan.certifications || master.certifications || [];
   const changes = {

@@ -9,7 +9,7 @@
  * The function takes the `docx` namespace as an argument so the same
  * code runs in the browser (window.docx) and in Node tests.
  */
-import { parseInlineMarkdown } from './util.js';
+import { educationList, parseInlineMarkdown } from './util.js';
 
 const NAVY = '1F3864';
 const BODY = '1A1A1A';
@@ -183,6 +183,10 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
   const profile = master.profile;
   const children = [];
   const layout = data.layout || {};
+  const onePage = data.format?.pages === 1;
+  const grad = Boolean(data.format?.grad);
+  const schools = educationList(data.education || master.education);
+  const certs = data.certifications || (onePage ? [] : master.certifications || []);
   const pageOneParagraphs = 3
     + (data.experience || []).length
     + (data.experience || []).reduce((n, role) => n + (role.bullets || []).length, 0);
@@ -192,17 +196,59 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     + (data.skills || []).length
     + 2
     + ((data.certifications || master.certifications || []).length);
-  const oneExtra = fillTwips(layout, 'page1', pageOneParagraphs);
-  const twoExtra = fillTwips(layout, 'page2', pageTwoParagraphs);
+  const oneExtra = fillTwips(layout, 'page1', onePage ? pageOneParagraphs + pageTwoParagraphs : pageOneParagraphs);
+  // One page: everything uses the page-one fill.
+  const twoExtra = onePage ? oneExtra : fillTwips(layout, 'page2', pageTwoParagraphs);
+
+  const pushEducation = (extra) => {
+    children.push(sectionHeading(docx, 'EDUCATION', { extra }));
+    for (const edu of schools) {
+      if (onePage) {
+        // One line per degree: "SCHOOL, Degree <tab> dates".
+        children.push(titleWithDate(
+          docx,
+          [
+            new TextRun({ text: edu.school || '', bold: true, size: 20, font: FONT, color: BODY }),
+            ...(edu.degree ? [new TextRun({ text: `, ${edu.degree}`, italics: true, size: 19, font: FONT, color: BODY })] : []),
+          ],
+          edu.dates || '',
+          { before: 50, after: 0, extra },
+        ));
+        continue;
+      }
+      children.push(titleWithDate(
+        docx,
+        [new TextRun({ text: edu.school || '', bold: true, size: 20, font: FONT, color: BODY })],
+        edu.dates || '',
+        { before: 90, after: 8, extra },
+      ));
+      if (edu.degree) {
+        children.push(new Paragraph({
+          spacing: { after: 8 + extra },
+          children: [new TextRun({ text: edu.degree, italics: true, size: 19, font: FONT, color: BODY })],
+        }));
+      }
+      if (edu.coursework) {
+        children.push(new Paragraph({
+          alignment: 'both',
+          spacing: { after: 8 + extra },
+          children: [
+            new TextRun({ text: 'Coursework: ', bold: true, size: 18, font: FONT, color: BODY }),
+            new TextRun({ text: edu.coursework, size: 18, font: FONT, color: GRAY }),
+          ],
+        }));
+      }
+    }
+  };
 
   // Name + contact
   children.push(new Paragraph({
     alignment: AlignmentType.CENTER,
-    spacing: { after: 28 },
+    spacing: { after: onePage ? 12 : 28 },
     children: [new TextRun({
       text: profile.name,
       bold: true,
-      size: 40,
+      size: onePage ? 36 : 40,
       color: NAVY,
       font: FONT,
     })],
@@ -216,6 +262,7 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     spacing: { before: 55 + oneExtra, after: 35 + oneExtra },
     children: runsFromMarked(TextRun, data.summary || '', { size: 19 }),
   }));
+  if (onePage && grad) pushEducation(oneExtra);
 
   // Experience
   children.push(sectionHeading(docx, 'WORK EXPERIENCE', { extra: oneExtra }));
@@ -241,7 +288,9 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
   }
 
   // Projects (page 2)
-  children.push(sectionHeading(docx, 'PROJECTS', { pageBreakBefore: true, extra: twoExtra }));
+  if ((data.projects || []).length || !onePage) {
+    children.push(sectionHeading(docx, 'PROJECTS', { pageBreakBefore: !onePage, extra: twoExtra }));
+  }
   for (const project of data.projects || []) {
     const masterProject = (master.projects || []).find((p) => p.id === project.id) || project;
     const link = String(masterProject.link || masterProject.url || '').trim();
@@ -303,7 +352,7 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     }
     children.push(new Paragraph({
       keepNext: true,
-      spacing: { before: 88 + twoExtra, after: 12 + twoExtra },
+      spacing: { before: (onePage ? 70 : 88) + twoExtra, after: 12 + twoExtra },
       children: titleRuns,
     }));
     for (const bullet of project.bullets || []) {
@@ -317,38 +366,16 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     children.push(skillsParagraph(docx, group, { extra: twoExtra }));
   }
 
-  // Education
-  const edu = master.education || {};
-  children.push(sectionHeading(docx, 'EDUCATION', { extra: twoExtra }));
-  children.push(titleWithDate(
-    docx,
-    [new TextRun({ text: edu.school || '', bold: true, size: 20, font: FONT, color: BODY })],
-    edu.dates || '',
-    { before: 90, after: 8, extra: twoExtra },
-  ));
-  if (edu.degree) {
-    children.push(new Paragraph({
-      spacing: { after: 8 + twoExtra },
-      children: [new TextRun({ text: edu.degree, italics: true, size: 19, font: FONT, color: BODY })],
-    }));
-  }
-  if (edu.coursework) {
-    children.push(new Paragraph({
-      alignment: 'both',
-      spacing: { after: 8 + twoExtra },
-      children: [
-        new TextRun({ text: 'Coursework: ', bold: true, size: 18, font: FONT, color: BODY }),
-        new TextRun({ text: edu.coursework, size: 18, font: FONT, color: GRAY }),
-      ],
-    }));
-  }
+  // Education (grad roles on one page show it under the summary instead)
+  if (!(onePage && grad)) pushEducation(twoExtra);
 
   // Certifications
-  children.push(sectionHeading(docx, 'ACCOMPLISHMENTS / CERTIFICATIONS', { extra: twoExtra }));
-  const certs = data.certifications || master.certifications || [];
-  for (const cert of certs) {
-    const text = cert.org ? `**${cert.org}:** ${cert.items}` : cert.items;
-    children.push(bulletParagraph(docx, text, { extra: twoExtra }));
+  if (certs.length) {
+    children.push(sectionHeading(docx, 'ACCOMPLISHMENTS / CERTIFICATIONS', { extra: twoExtra }));
+    for (const cert of certs) {
+      const text = cert.org ? `**${cert.org}:** ${cert.items}` : cert.items;
+      children.push(bulletParagraph(docx, text, { extra: twoExtra }));
+    }
   }
 
   const doc = new Document({
@@ -371,7 +398,10 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
         properties: {
           page: {
             size: { width: 12240, height: 15840 },
-            margin: { top: 700, right: 864, bottom: 700, left: 864 },
+            // One page: 0.31" top / 0.33" bottom, so the name sits higher.
+            margin: onePage
+              ? { top: 440, right: 864, bottom: 480, left: 864 }
+              : { top: 700, right: 864, bottom: 700, left: 864 },
           },
         },
         children,

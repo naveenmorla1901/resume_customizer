@@ -95,6 +95,13 @@
             </label>
             <button class="link-btn" id="btn-ai-settings" type="button">API settings</button>
           </div>
+          <label class="field page-mode-field"><span>Resume length</span>
+            <select id="page-mode">
+              <option value="auto">Auto: decide from the job (under 5 years or grad role = 1 page)</option>
+              <option value="1">Always one page</option>
+              <option value="2">Always two pages</option>
+            </select>
+          </label>
           <p class="helper" id="ai-hint">No API key in this tab. Local tailoring will reorder, align, and trim existing content.</p>
           <button class="btn btn-primary btn-block" id="btn-tailor" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg>

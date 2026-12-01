@@ -206,12 +206,24 @@ export const STARTER_MASTER = {
       ]
     }
   ],
-  "education": {
-    "school": "BOWLING GREEN STATE UNIVERSITY, OHIO",
-    "dates": "Aug 2021 – May 2023",
-    "degree": "M.S. in Data Science",
-    "coursework": "Data Science Programming, Database Management Systems, Regression Analysis, Data Mining, Time Series Analysis, Artificial Intelligence Methods, Probability Theory I, Mathematical Statistics II, Linear and Integer Programming, Data Science Project"
-  },
+  // Entries with "showFor": "early-career" appear only on grad, intern, and
+  // entry-level resumes (see layout-mode.js).
+  "education": [
+    {
+      "school": "BOWLING GREEN STATE UNIVERSITY, OHIO",
+      "dates": "Aug 2021 – May 2023",
+      "degree": "M.S. in Data Science",
+      "coursework": "Data Science Programming, Database Management Systems, Regression Analysis, Data Mining, Time Series Analysis, Artificial Intelligence Methods, Probability Theory I, Mathematical Statistics II, Linear and Integer Programming, Data Science Project"
+    },
+    {
+      "school": "CAMPBELLSVILLE UNIVERSITY, KENTUCKY",
+      "dates": "Sep 2026 – Apr 2028 (Expected)",
+      "degree": "M.S. in Data Science / Artificial Intelligence",
+      "coursework": "",
+      "inProgress": true,
+      "showFor": "early-career"
+    }
+  ],
   "certifications": [
     {
       "org": "Coursera",
@@ -232,6 +244,15 @@ export const STARTER_MASTER = {
     "starter": true,
     "updated": "2026-11-16"
   }
+};
+
+export const CAMPBELL_EDUCATION = {
+  "school": "CAMPBELLSVILLE UNIVERSITY, KENTUCKY",
+  "dates": "Sep 2026 – Apr 2028 (Expected)",
+  "degree": "M.S. in Data Science / Artificial Intelligence",
+  "coursework": "",
+  "inProgress": true,
+  "showFor": "early-career"
 };
 
 export const SAMPLE_JD = "Data Scientist — Legal Analytics (Remote)\n\nWe are looking for a Data Scientist to build forecasting, LLM, and BI solutions for a fast-growing legal services company. You will own models end to end, partner with leadership, and turn 50,000+ case records into actionable insights.\n\nRequired:\n- 4+ years of experience with Python, SQL, and machine learning\n- Strong forecasting, regression, and time series skills\n- Experience with LLMs, RAG, prompt engineering, and NLP\n- Power BI or Tableau dashboards for executive stakeholders\n- FastAPI or Flask APIs and data pipelines\n- Azure (Functions, Azure ML) or AWS (SageMaker, Bedrock)\n- CI/CD, Docker, Git, and production MLOps\n\nPreferred:\n- LangChain, LangGraph, vector databases such as ChromaDB or FAISS\n- Databricks, Snowflake, or PostgreSQL\n- Experience in legal, insurance, or professional services\n";

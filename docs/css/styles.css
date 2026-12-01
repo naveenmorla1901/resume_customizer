@@ -370,6 +370,15 @@ textarea::placeholder, input::placeholder { color: #98a2b3; }
 .skill-group { margin: calc(1.1pt + var(--fill-small, 0pt)) 0; text-align: justify; }
 .education-title { margin-top: calc(4.5pt + var(--fill-gap, 0pt)); margin-bottom: calc(.4pt + var(--fill-small, 0pt)); }
 .education-degree { font-style: italic; margin-bottom: calc(.4pt + var(--fill-small, 0pt)); }
+/* One-page layout: the name sits higher and the header is tighter, which
+   frees about three body lines for experience and projects. */
+.resume-page.one-page { padding-top: 22pt; padding-bottom: 24pt; }
+.resume-page.one-page .resume-name { font-size: 18pt; line-height: 18pt; margin-bottom: .6pt; }
+.resume-page.one-page .section-title { margin-top: calc(5pt + var(--fill-gap, 0pt)); }
+.resume-page.one-page .job-title { margin-top: calc(4.2pt + var(--fill-gap, 0pt)); }
+.resume-page.one-page .project-title { margin-top: calc(3.6pt + var(--fill-gap, 0pt)); }
+.resume-page.one-page .education-title { margin-top: calc(2.6pt + var(--fill-gap, 0pt)); margin-bottom: 0; }
+.education-inline-degree { font-weight: 400; font-style: italic; }
 .education-coursework { font-size: 9pt; color: #555; margin-bottom: calc(.4pt + var(--fill-small, 0pt)); text-align: justify; }
 
 /* ---------- Modals ---------- */

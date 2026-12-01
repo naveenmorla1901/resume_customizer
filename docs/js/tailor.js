@@ -3,7 +3,8 @@ import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText
 import { focusSentence, focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
 import { responsibilityBullets, scalePhrases } from './jd-bullets.js';
-import { compactTitle, joinNatural, normalizeText, unique, withoutJuniorLevel } from './util.js';
+import { compactTitle, educationList, joinNatural, normalizeText, unique, withoutJuniorLevel } from './util.js';
+import { educationFor } from './layout-mode.js';
 
 const TERM_BY_NAME = new Map(TAXONOMY.map((t) => [t.name.toLowerCase(), t]));
 
@@ -662,7 +663,7 @@ const JD_LEAD_BULLETS = 3;
  * responsibility lines, so a recruiter sees the job's language in the first
  * lines of the most recent role. Opt-out in Settings.
  */
-export function leadLatestRoleWithJd(plan, master, jd) {
+export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS } = {}) {
   const latest = (master.experience || [])[0];
   if (!latest) return plan;
   const experience = (plan.experience || []).map((role) => ({ ...role, bullets: [...(role.bullets || [])] }));
@@ -671,14 +672,18 @@ export function leadLatestRoleWithJd(plan, master, jd) {
 
   // DeepSeek's paraphrased bullets are preferred; the rule-based version is
   // the fallback for local tailoring or when DeepSeek returned none.
-  const aiLead = (plan.jdBullets || []).slice(0, JD_LEAD_BULLETS);
+  const aiLead = (plan.jdBullets || []).slice(0, limit);
   const lead = aiLead.length
     ? aiLead
     : responsibilityBullets(jd, {
       existing: entry.bullets,
-      limit: JD_LEAD_BULLETS,
+      limit: limit + 2,
       scales: scalePhrases(latest.bullets || []),
-    });
+    })
+      // A one-clause line ("Shipped models with Docker.") reads as filler to a
+      // recruiter; keep only bullets with enough substance.
+      .filter((bullet) => String(bullet).replace(/\*\*/g, '').length >= 60)
+      .slice(0, limit);
   if (!lead.length) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
   entry.bullets = [...emphasizeBullets(lead, keywords), ...entry.bullets];
@@ -890,6 +895,7 @@ export function normalizePlan(plan = {}, master = {}) {
     notes: Array.isArray(plan.notes) ? plan.notes : [],
     alignment: Array.isArray(plan.alignment) ? plan.alignment : [],
     layout: plan.layout && typeof plan.layout === 'object' ? plan.layout : null,
+    format: plan.format && typeof plan.format === 'object' ? plan.format : null,
   };
 }
 
@@ -900,7 +906,7 @@ export function materializePlan(master, plan) {
   return {
     profile: master.profile,
     summary: safe.summary,
-    experience: roles.map((role) => {
+    experience: roles.filter((role) => !(safe.format?.omitRoles || []).includes(role.id)).map((role) => {
       const selected = safe.experience.find((r) => r.id === role.id);
       return {
         ...role,
@@ -913,9 +919,10 @@ export function materializePlan(master, plan) {
       return { ...project, bullets: selected.bullets };
     }),
     skills: safe.skills,
-    education: master.education,
+    education: educationFor(master, safe.format),
     certifications: safe.certifications,
     layout: safe.layout,
+    format: safe.format,
     meta: { ...(master.meta || {}), tailored: true, source: safe.source },
   };
 }
@@ -927,7 +934,7 @@ export function resumePlainText(master, plan) {
   if (p.name) lines.push(p.name);
   const contact = [p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
   if (contact.length) lines.push(contact.join('  •  '));
-  lines.push('', 'PROFESSIONAL SUMMARY', data.summary);
+  lines.push('', 'PROFESSIONAL SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
   lines.push('', 'WORK EXPERIENCE');
   for (const role of data.experience) {
     lines.push(`${role.title}, ${role.company}\t${role.dates}`);
@@ -945,11 +952,14 @@ export function resumePlainText(master, plan) {
     const separator = group.label.toLowerCase() === 'cloud' ? ' • ' : ', ';
     lines.push(`${group.label}: ${(group.items || []).join(separator)}`);
   }
-  const edu = data.education || {};
-  if (edu.school) {
-    lines.push('', 'EDUCATION', `${edu.school}\t${edu.dates || ''}`);
-    if (edu.degree) lines.push(edu.degree);
-    if (edu.coursework) lines.push(`Coursework: ${edu.coursework}`);
+  const schools = educationList(data.education);
+  if (schools.length) {
+    lines.push('', 'EDUCATION');
+    for (const edu of schools) {
+      lines.push(`${edu.school}\t${edu.dates || ''}`);
+      if (edu.degree) lines.push(edu.degree);
+      if (edu.coursework) lines.push(`Coursework: ${edu.coursework}`);
+    }
   }
   if ((data.certifications || []).length) {
     lines.push('', 'ACCOMPLISHMENTS / CERTIFICATIONS');

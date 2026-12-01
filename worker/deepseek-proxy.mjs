@@ -711,7 +711,14 @@ async function storePdf(env, pdf, filename) {
   return id;
 }
 
-async function generatePdf(env, { master, jd, ai }) {
+function normalizePages(value) {
+  const text = String(value ?? 'auto').trim().toLowerCase();
+  if (text === '1' || text === 'one') return '1';
+  if (text === '2' || text === 'two') return '2';
+  return 'auto';
+}
+
+async function generatePdf(env, { master, jd, ai, pages = 'auto' }) {
   if (!env.BROWSER) throw new Error('BROWSER binding is not configured.');
 
   const browser = await puppeteer.launch(env.BROWSER);
@@ -733,8 +740,9 @@ async function generatePdf(env, { master, jd, ai }) {
           endpoint: DEEPSEEK_ENDPOINT,
           useAI: true,
           rewriteBullets: true,
+          pageMode: normalizePages(pages),
         }
-      : { useAI: false };
+      : { useAI: false, pageMode: normalizePages(pages) };
 
     await page.evaluate(({ masterData, settingsData }) => {
       localStorage.clear();
@@ -767,7 +775,8 @@ async function generatePdf(env, { master, jd, ai }) {
       const loading = document.getElementById('loading-modal');
       const ats = document.getElementById('ats-card');
       const pages = document.querySelectorAll('#preview-mount .resume-page');
-      return Boolean(ats && !ats.hidden && (!loading || loading.hidden) && pages.length === 2);
+      // One page for grad roles and jobs under 5 years, two pages otherwise.
+      return Boolean(ats && !ats.hidden && (!loading || loading.hidden) && pages.length >= 1);
     }, { timeout: TAILOR_TIMEOUT_MS });
 
     // Let the fit/fill pass settle before capturing the final layout.
@@ -785,13 +794,14 @@ async function generatePdf(env, { master, jd, ai }) {
         formatScore: text('format-score'),
         delta: text('score-delta'),
         role: text('ats-heading'),
+        pages: document.querySelectorAll('#preview-mount .resume-page').length,
         projects: [...new Set(projects)].slice(0, 4),
       };
     });
 
     await page.click('#btn-print');
     await page.waitForFunction(
-      () => document.querySelectorAll('#print-root .resume-page').length === 2,
+      () => document.querySelectorAll('#print-root .resume-page').length >= 1,
       { timeout: 30_000 },
     );
 
@@ -853,11 +863,12 @@ function createResumeMcpServer(env, baseUrl) {
   server.registerTool('tailor_resume', {
     title: 'Tailor resume to a job description',
     description: [
-      'Create a tailored two-page PDF resume from a job description or a job posting URL and return a temporary download link.',
+      'Create a tailored PDF resume from a job description or a job posting URL and return a temporary download link.',
+      'The length is chosen automatically: one page when the job asks for under 5 years of experience or is an internship, new-grad, graduate, or entry-level role (these also list the in-progress M.S. in Artificial Intelligence); two pages for 5+ years or senior roles. Pass pages="1" or "2" only when the user asks for a specific length.',
       'Use this whenever the user provides a job description, a job posting URL, or asks for a resume tailored to a role.',
       'If the user only has a link, pass jobUrl; the Worker reads the page with DeepSeek Fetch and falls back to Search when the page is too thin.',
       'Pass the full job description when available; jobUrl is a fallback for thin or unavailable text.',
-      'The resume is built from Naveen Morla\'s stored master resume and keeps the existing two-page layout, fonts, and clickable project links.',
+      'The resume is built from Naveen Morla\'s stored master resume and keeps the existing layout, fonts, and clickable project links.',
       'Pass filename only when the user asks for a specific one; keep it short (for example "Naveen_Morla_ML_Engineer"), without levels, req IDs, team names, or dates. Long names are shortened automatically and the .pdf extension is added.',
       'DeepSeek tailoring is on by default; pass ai=false only when the user asks for fast, deterministic local tailoring.',
     ].join(' '),
@@ -867,9 +878,10 @@ function createResumeMcpServer(env, baseUrl) {
       jobTitle: z.string().max(120).optional().describe('Job title, used to improve the URL fallback search and the history entry.'),
       company: z.string().max(80).optional().describe('Company name used in the default filename and history.'),
       ai: z.boolean().optional().describe('true or omitted = DeepSeek tailoring (default); false = deterministic local tailoring.'),
+      pages: z.enum(['auto', '1', '2']).optional().describe('Resume length. "auto" (default) decides from the job: under 5 years or a grad/intern role = 1 page, otherwise 2. Use "1" or "2" only when the user asks.'),
       filename: z.string().max(140).optional().describe('Short output filename, for example "Naveen_Morla_ML_Engineer". Levels, req IDs, team names, and dates are removed and the name is capped at about 40 characters.'),
     }),
-  }, async ({ jobDescription, jobUrl, jobTitle, company, ai, filename }) => {
+  }, async ({ jobDescription, jobUrl, jobTitle, company, ai, filename, pages }) => {
     const safeCompany = String(company || '').trim().slice(0, 80);
     const safeTitle = String(jobTitle || '').trim().slice(0, 120);
     const name = pdfFilename(safeCompany, filename, safeTitle);
@@ -895,7 +907,7 @@ function createResumeMcpServer(env, baseUrl) {
         company: safeCompany,
         jobTitle: safeTitle,
       });
-      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi });
+      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi, pages });
       const id = await storePdf(env, pdf, name);
       const url = id ? `${baseUrl}${FILE_ROUTE_PREFIX}${id}` : null;
       await recordHistory(env, {
@@ -919,7 +931,8 @@ function createResumeMcpServer(env, baseUrl) {
         url
           ? `Download (link expires in 60 minutes): ${url}`
           : 'Temporary file storage is unavailable. Use POST /tailor.pdf to download the PDF directly.',
-        'The PDF keeps the two-page layout, clickable project links, and the "Private project" label for MS-FTAE.',
+        `Length: ${meta.pages === 1 ? 'one page' : 'two pages'}${pages && pages !== 'auto' ? ' (requested)' : ' (chosen from the job description)'}.`,
+        'The PDF keeps clickable project links and the "Private project" label for MS-FTAE.',
       ].filter(Boolean);
       const content = [{ type: 'text', text: lines.join('\n') }];
       if (url) {
@@ -1054,7 +1067,7 @@ async function handleTailorPdf(request, env) {
       company,
       jobTitle,
     });
-    const { pdf, meta } = await generatePdf(env, { master, jd, ai });
+    const { pdf, meta } = await generatePdf(env, { master, jd, ai, pages: body.pages });
     const id = await storePdf(env, pdf, filename);
     await recordHistory(env, {
       status: 'ok',

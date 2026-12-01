@@ -5,7 +5,7 @@ import {
   TAXONOMY,
 } from './taxonomy.js';
 import { extractFocusAreas, focusCoverage } from './domain-focus.js';
-import { compactTitle, normalizeText, unique, withoutJuniorLevel } from './util.js';
+import { compactTitle, educationList, normalizeText, unique, withoutJuniorLevel } from './util.js';
 
 const SECTION_RE = /^(?:required|requirements|must[ -]?have|minimum qualifications|basic qualifications|what you(?:'|’)?ll need|qualifications|preferred|preferred qualifications|nice[ -]?to[ -]?have|bonus points|bonus|about the role|the role|responsibilities|what you(?:'|’)?ll do)\b/i;
 
@@ -77,8 +77,9 @@ export function resumeToText(master = {}) {
   for (const group of master.skills || []) {
     parts.push(group.label, ...(group.items || []));
   }
-  const edu = master.education || {};
-  parts.push(edu.school, edu.degree, edu.coursework);
+  for (const edu of educationList(master.education)) {
+    parts.push(edu.school, edu.dates, edu.degree, edu.coursework);
+  }
   for (const cert of master.certifications || []) {
     parts.push(cert.org, cert.items);
   }
@@ -290,7 +291,7 @@ function buildChecks(master = {}, resumeText = '') {
       id: 'headings',
       label: 'Standard section headings',
       weight: 4,
-      pass: Boolean(master.summary && roles.length && skills.length && master.education?.school),
+      pass: Boolean(master.summary && roles.length && skills.length && educationList(master.education).length),
       detail: 'Uses conventional headings: Professional Summary, Work Experience, Projects, Technical Skills, Education.',
     },
     {
