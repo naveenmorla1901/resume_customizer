@@ -542,7 +542,6 @@ function renderContactForm() {
   $('contact-name').value = profile.name || '';
   $('contact-phone').value = profile.phone || '';
   $('contact-email').value = profile.email || '';
-  $('contact-location').value = profile.location || '';
 
   const mount = $('contact-links');
   mount.innerHTML = '';
@@ -564,7 +563,6 @@ function saveContactFromForm(event) {
     name: $('contact-name').value.trim(),
     phone: $('contact-phone').value.trim(),
     email: $('contact-email').value.trim(),
-    location: $('contact-location').value.trim(),
     links,
   });
   saveMaster(state.master);

@@ -2,7 +2,7 @@ import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
 import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText } from './ats.js';
 import { focusSentence, focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
-import { responsibilityBullets, scalePhrases } from './jd-bullets.js';
+import { responsibilityBullets, scalePhrases, skillBullets } from './jd-bullets.js';
 import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
 
@@ -571,14 +571,16 @@ export function buildLocalSummary(master, analysis) {
 }
 
 // Dropped first, in this order, when the summary must shrink. Enrollment
-// ("Currently pursuing an M.S. …") is what grad roles screen on, so it stays.
+// ("Currently pursuing an M.S. …") is what grad roles screen on, and
+// "Hands-on experience with …" names the job's required tools that the
+// latest role also shows, so both stay as long as anything else can go.
 const SHRINK_ORDER = [
   /^(?:Targeting|Core strengths)\b/i,
   /^Working knowledge\b/i,
   /^Track record\b/i,
   /^Most recently\b/i,
 ];
-const KEEP_SENTENCE_RE = /^Currently pursuing\b/i;
+const KEEP_SENTENCE_RE = /^(?:Currently pursuing|Hands-on experience)\b/i;
 
 export function shrinkSummary(summary, maxChars = 480) {
   const text = normalizeText(summary);
@@ -696,7 +698,30 @@ const JD_LEAD_BULLETS = 3;
  * responsibility lines, so a recruiter sees the job's language in the first
  * lines of the most recent role. Opt-out in Settings.
  */
-export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS } = {}) {
+// Labels too broad to be worth a bullet of their own.
+const UMBRELLA_TERMS = new Set([
+  'machine learning', 'artificial intelligence', 'data science', 'data analytics', 'analytics', 'ai',
+  'generative ai', 'genai', 'llm', 'large language models',
+]);
+const MAX_WOVEN_TERMS = 6;
+
+/**
+ * The job's tools and skills that the latest role does not show yet, most
+ * important first: required ones, then by how much the JD stresses them.
+ */
+function latestRoleGaps(jd, roleText) {
+  return analyzeJd(jd).keywords
+    .filter((keyword) => keyword.score !== false && keyword.category !== 'Domain')
+    .filter((keyword) => !UMBRELLA_TERMS.has(keyword.name.toLowerCase()))
+    .filter((keyword) => {
+      const term = TERM_BY_NAME.get(keyword.name.toLowerCase());
+      return term && countTerm(roleText, term) === 0;
+    })
+    .sort((a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)) || (b.weight || 0) - (a.weight || 0))
+    .slice(0, MAX_WOVEN_TERMS);
+}
+
+export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS, skillLimit = limit <= 2 ? 1 : 2 } = {}) {
   const latest = (master.experience || [])[0];
   if (!latest) return plan;
   const experience = (plan.experience || []).map((role) => ({ ...role, bullets: [...(role.bullets || [])] }));
@@ -718,17 +743,29 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
       // recruiter; keep only bullets with enough substance.
       .filter((bullet) => String(bullet).replace(/\*\*/g, '').length >= 60)
       .slice(0, limit);
-  if (!lead.length) return plan;
+  // Recruiters read the first lines of the latest role. Any required tool or
+  // skill those lines still do not name gets a short bullet of its own.
+  const shown = [...lead, ...entry.bullets.slice(0, 4)].join(' ').replace(/\*\*/g, '');
+  const gaps = latestRoleGaps(jd, shown);
+  const skills = skillLimit > 0 ? skillBullets(gaps, { limit: skillLimit }) : { bullets: [], used: [] };
+  const added = [...lead, ...skills.bullets];
+  if (!added.length) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
-  entry.bullets = [...emphasizeBullets(lead, keywords), ...entry.bullets];
-  entry.jdLead = lead.length;
+  entry.bullets = [...emphasizeBullets(added, keywords), ...entry.bullets];
+  entry.jdLead = added.length;
+  const notes = [...(plan.notes || [])];
+  if (lead.length) {
+    notes.push(`Led the latest role with ${lead.length} bullet${lead.length === 1 ? '' : 's'} ${aiLead.length ? 'DeepSeek wrote' : 'written'} from the job description's responsibilities and requirements, using its keywords in new wording. Review them and be ready to discuss them in an interview.`);
+  }
+  if (skills.used.length) {
+    notes.push(`Named the job's ${skills.used.join(', ')} in the latest role so a recruiter sees them in its first lines. Be ready to discuss them in an interview.`);
+  }
   return {
     ...plan,
     experience,
-    notes: [
-      ...(plan.notes || []),
-      `Led the latest role with ${lead.length} bullet${lead.length === 1 ? '' : 's'} ${aiLead.length ? 'DeepSeek wrote' : 'written'} from the job description's responsibilities, using its keywords in new wording. Review them and be ready to discuss them in an interview.`,
-    ],
+    // The summary and Skills section repeat these terms (addJdKeywords).
+    wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used]),
+    notes,
   };
 }
 
@@ -802,7 +839,10 @@ export function addJdKeywords(plan, master, jd) {
     && !resumeText.includes(term.toLowerCase())
     && all.findIndex((other) => other.toLowerCase() === term.toLowerCase()) === index
   ));
-  if (!missing.length && !focusTerms.length) return plan;
+  // Terms leadLatestRoleWithJd named in the latest role: the summary and the
+  // Skills section must name them too, or the three parts disagree.
+  const woven = (plan.wovenTerms || []).filter((name) => TERM_BY_NAME.has(name.toLowerCase()));
+  if (!missing.length && !focusTerms.length && !woven.length) return plan;
 
   const matchedTerms = (report.matched || [])
     .map((keyword) => TERM_BY_NAME.get(keyword.name.toLowerCase()))
@@ -824,6 +864,11 @@ export function addJdKeywords(plan, master, jd) {
     added.push(name);
   };
 
+  const skillsText = skills.flatMap((group) => group.items).join(' | ');
+  for (const name of woven) {
+    const term = TERM_BY_NAME.get(name.toLowerCase());
+    if (countTerm(skillsText, term) === 0) queue(GROUP_FOR_CATEGORY[term.category] || ADDITIONAL_GROUP, name);
+  }
   for (const keyword of missing.slice(0, MAX_ADDED_KEYWORDS)) {
     queue(GROUP_FOR_CATEGORY[keyword.category] || ADDITIONAL_GROUP, keyword.name);
   }
@@ -831,7 +876,9 @@ export function addJdKeywords(plan, master, jd) {
     if (added.length >= MAX_ADDED_KEYWORDS + 4) break;
     queue(ADDITIONAL_GROUP, term);
   }
-  if (!added.length) return plan;
+  const summaryText = normalizeText(plan.summary || '').replace(/\*\*/g, '');
+  const wovenForSummary = woven.filter((name) => countTerm(summaryText, TERM_BY_NAME.get(name.toLowerCase())) === 0);
+  if (!added.length && !wovenForSummary.length) return plan;
 
   if (additions.has(ADDITIONAL_GROUP) && !skills.some((group) => group.label === ADDITIONAL_GROUP)) {
     // Place the new group right after Languages so the two-page fitter, which
@@ -850,15 +897,18 @@ export function addJdKeywords(plan, master, jd) {
   }
 
   const summaryTerms = unique([
-    ...missing.filter((keyword) => keyword.required).map((keyword) => keyword.name),
-    ...focusTerms,
-    ...missing.map((keyword) => keyword.name),
-  ]).filter((name) => added.includes(name)).slice(0, MAX_SUMMARY_KEYWORDS)
+    ...wovenForSummary,
+    ...[
+      ...missing.filter((keyword) => keyword.required).map((keyword) => keyword.name),
+      ...focusTerms,
+      ...missing.map((keyword) => keyword.name),
+    ].filter((name) => added.includes(name)),
+  ]).slice(0, MAX_SUMMARY_KEYWORDS)
     // Tool names keep their casing; generic JD phrases such as "Cooling" read
     // better in lower case inside a sentence. Acronyms stay upper case.
     .map((name) => (genericTerms.has(name) && name !== name.toUpperCase() ? name.toLowerCase() : name));
   const summary = summaryTerms.length
-    ? insertWorkingKnowledge(plan.summary, `Working knowledge of ${joinNatural(summaryTerms)}.`)
+    ? insertWorkingKnowledge(plan.summary, `Hands-on experience with ${joinNatural(summaryTerms)}.`)
     : plan.summary;
 
   return {
@@ -868,7 +918,9 @@ export function addJdKeywords(plan, master, jd) {
     addedKeywords: added,
     notes: [
       ...(plan.notes || []),
-      `Added ${added.length} job keyword${added.length === 1 ? '' : 's'} that ${added.length === 1 ? 'is' : 'are'} not in your master resume: ${added.join(', ')}. Review them and be ready to discuss them in an interview.`,
+      ...(added.length
+        ? [`Added ${added.length} job keyword${added.length === 1 ? '' : 's'} to Skills: ${added.join(', ')}. Review them and be ready to discuss them in an interview.`]
+        : []),
     ],
   };
 }
@@ -974,7 +1026,7 @@ export function resumePlainText(master, plan) {
   const p = data.profile || {};
   const lines = [];
   if (p.name) lines.push(p.name);
-  const contact = [p.location, p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
+  const contact = [p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
   if (contact.length) lines.push(contact.join('  •  '));
   lines.push('', 'PROFESSIONAL SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
   lines.push('', 'WORK EXPERIENCE');

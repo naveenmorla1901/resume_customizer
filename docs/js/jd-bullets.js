@@ -99,10 +99,18 @@ function lowerRoleNouns(text) {
 // technologies", "Experience with …"), and asides set off by a dash.
 const REQUIREMENT_START_RE = /^(?:understanding|knowledge|familiarity|experience|proficiency|expertise|exposure|comfort|fluency|background)\b/i;
 const DASH_ASIDE_RE = /\s[-–—]\s/;
+// "3+ years of hands-on experience", "Proven track record of", "Demonstrated
+// experience in" — only when an "-ing" verb follows, so the rest of the line
+// is real work ("Experience with Spark" has no verb and stays a requirement).
+const REQUIREMENT_PREFIX_RE = /^(?:(?:minimum\s+(?:of\s+)?)?\d+\s*\+?\s*(?:\(?\w+\)?\s+)?(?:years?|yrs?)\s+(?:of\s+)?)?(?:(?:proven|demonstrated|strong|solid|hands-on|deep|extensive|practical|professional|industry|relevant|prior)\s+)*(?:experience|track\s+record|history)\s+(?:of\s+|in\s+|with\s+)?(?=[a-z]+ing\b)/i;
+
+// "Build or maintain …" (a choice of duties), "frameworks such as PyTorch or
+// JAX" (a menu of tools), and "Engineer with LLMs: prompts, …" (a label).
+const CHOICE_RE = /^[a-z-]+\s+or\s+[a-z-]+\b|\bsuch\s+as\b[^.]*\bor\b|\S:\s/i;
 
 function usableLine(line) {
   return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
-    && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line);
+    && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line) && !CHOICE_RE.test(line);
 }
 
 // Swap the opening verb so a bullet does not read as the JD's sentence.
@@ -238,6 +246,10 @@ function cleanLine(raw) {
     // the keywords as a statement of what was used.
     .replace(/\((?:e\.g\.|i\.e\.|eg\.?|for example)[,:]?\s*/gi, '('));
   for (let i = 0; i < 2; i += 1) line = line.replace(LEAD_IN_RE, '');
+  // Requirement lines carry the job's must-have experience: "5+ years of
+  // experience building and deploying ML models on AWS" -> "building and
+  // deploying ML models on AWS", which becomes "Built and deployed …".
+  line = line.replace(REQUIREMENT_PREFIX_RE, '');
   line = line
     .replace(/\b(?:our|your|their)\b/gi, 'the')
     .replace(/[.;:,!\s]+$/, '');
@@ -255,6 +267,57 @@ function overlaps(a, b) {
   let shared = 0;
   for (const word of left) if (right.has(word)) shared += 1;
   return shared / Math.min(left.size, right.size) >= 0.6;
+}
+
+// One bullet per skill group, worded for the kind of work that group is.
+const SKILL_TEMPLATES = {
+  'Languages': (list) => `Wrote production code in ${list} alongside Python for data processing, model services, and automation`,
+  'LLM & GenAI': (list) => `Built LLM application features using ${list}, from prompt design and retrieval to output evaluation`,
+  'ML & AI': (list) => `Applied ${list} to build, validate, and improve production machine learning models`,
+  'Frameworks & Libraries': (list) => `Developed model training and data processing pipelines with ${list}`,
+  'Databases': (list) => `Modeled, queried, and tuned data in ${list} to feed analytics and machine learning pipelines`,
+  'Cloud': (list) => `Deployed and operated data and machine learning workloads on ${list}`,
+  'DevOps & MLOps': (list) => `Automated build, test, deployment, and monitoring of ML services with ${list}`,
+  'BI & Visualization': (list) => `Built stakeholder dashboards and self-service reports in ${list}`,
+  'Statistics': (list) => `Applied ${list} to measure impact and guide product and business decisions`,
+  'Data & Analytics': (list) => `Delivered ${list} work for analytics and reporting stakeholders`,
+  'Practices': (list) => `Delivered models and data products in ${list} sprints with cross-functional teams`,
+};
+
+// Methods are not tools: "with Git and Agile" reads wrong, so they get the
+// Practices wording. Display names follow how the tools spell themselves.
+const PRACTICE_NAMES = /^(?:agile|scrum|kanban|safe|devops|lean)$/i;
+const DISPLAY_NAMES = { 'scikit learn': 'scikit-learn' };
+
+function joinList(items) {
+  if (items.length <= 1) return items[0] || '';
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+/**
+ * Bullets that name the job's required tools and skills, grouped by kind
+ * ("Developed … pipelines with Spark and Airflow"), so a recruiter reading
+ * the first lines of the latest role sees what the posting asks for.
+ *
+ * @param {{name: string, category: string}[]} keywords most important first
+ * @returns {{bullets: string[], used: string[]}}
+ */
+export function skillBullets(keywords = [], { limit = 2, perBullet = 3 } = {}) {
+  const groups = new Map();
+  for (const keyword of keywords) {
+    const category = PRACTICE_NAMES.test(keyword.name) ? 'Practices' : keyword.category;
+    if (!SKILL_TEMPLATES[category]) continue;
+    if (!groups.has(category)) groups.set(category, []);
+    const list = groups.get(category);
+    if (list.length < perBullet) list.push(DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
+  }
+  // Groups keep the order of their most important keyword.
+  const picked = [...groups.entries()].slice(0, limit);
+  return {
+    bullets: picked.map(([category, names]) => `${SKILL_TEMPLATES[category](joinList(names))}.`),
+    used: picked.flatMap(([, names]) => names),
+  };
 }
 
 /**
@@ -277,7 +340,9 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, scale
     }
     const line = cleanLine(rawLine);
     if (line.length < 35 || line.length > 230) return;
-    if (NOISE_RE.test(rawLine)) return;
+    // Checked on the cleaned line, so a stripped "5+ years of experience"
+    // prefix does not hide the work that follows it.
+    if (NOISE_RE.test(line)) return;
     if (/\b(?:we|you|us|i)\b/i.test(line)) return;
     if (!usableLine(line)) return;
     // "Senior Applied AI Data Science Engineer" is the title, not a duty.

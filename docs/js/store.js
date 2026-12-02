@@ -158,7 +158,6 @@ export function updateContact(master, contact = {}) {
       name: contact.name ?? master.profile?.name ?? '',
       phone: contact.phone ?? master.profile?.phone ?? '',
       email: contact.email ?? master.profile?.email ?? '',
-      location: contact.location ?? master.profile?.location ?? '',
       links: Array.isArray(contact.links) ? contact.links.filter((l) => l.label && l.url) : (master.profile?.links || []),
     },
   };

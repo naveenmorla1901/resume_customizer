@@ -3,8 +3,6 @@ import { materializePlan, resumePlainText } from './tailor.js';
 
 function contactHtml(profile = {}) {
   const parts = [];
-  // Recruiters and ATS location filters read the city first.
-  if (profile.location) parts.push(escapeHtml(profile.location));
   if (profile.phone) parts.push(escapeHtml(profile.phone));
   if (profile.email) parts.push(escapeHtml(profile.email));
   for (const link of profile.links || []) {

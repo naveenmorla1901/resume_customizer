@@ -196,7 +196,6 @@ export function normalizeImportedMaster(raw = {}) {
       name: String(profile.name || ''),
       phone: String(profile.phone || ''),
       email: String(profile.email || ''),
-      location: String(profile.location || ''),
       links: links
         .map((link) => ({ label: String(link.label || '').trim(), url: String(link.url || '').trim() }))
         .filter((link) => link.label && link.url)

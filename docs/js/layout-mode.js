@@ -23,7 +23,7 @@ export const PAGE_PREFERENCES = ['auto', '1', '2'];
 // drops the oldest role, so it claims one year less.
 export const ONE_PAGE_YEARS = '4+';
 export const ONE_PAGE_MAX_ROLES = 3;
-export const ONE_PAGE_BULLETS = [4, 3, 2];
+export const ONE_PAGE_BULLETS = [5, 3, 2];
 export const ONE_PAGE_JD_LEAD = 2;
 export const ONE_PAGE_PROJECTS = 3;
 export const ONE_PAGE_PROJECT_BULLETS = 2;
@@ -209,9 +209,9 @@ export function setSummaryYears(summary = '', years = ONE_PAGE_YEARS) {
 // must shrink. The opening sentence (title, years, domains) always stays.
 const LOW_VALUE_SENTENCES = [
   /^(?:Targeting|Core strengths)\b/i,
-  // Added JD keywords are already in the skills section; the latest role's
-  // real results are worth more in the summary, so they go last.
   /^Working knowledge\b/i,
+  // "Hands-on experience with …" (the job's required tools, also named in the
+  // latest role) is never dropped here; it is what a recruiter screens for.
   /^Most recently\b/i,
 ];
 
