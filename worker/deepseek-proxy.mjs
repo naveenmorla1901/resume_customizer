@@ -718,8 +718,22 @@ function normalizePages(value) {
   return 'auto';
 }
 
-async function generatePdf(env, { master, jd, ai, pages = 'auto', company = '' }) {
+const TITLE_ROLE_RE = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|operator|technician|administrator|researcher|director|coordinator|strategist|statistician|programmer|intern|assistant)s?\b/i;
+
+/**
+ * A fetched job page can open with a cookie banner, the company name, or a
+ * section heading, which the app would read as the job title. When the
+ * caller names the role, state it on the first line so the app uses it.
+ */
+function withJobTitle(jd = '', jobTitle = '') {
+  const title = String(jobTitle || '').replace(/\s+/g, ' ').trim();
+  if (!title || !TITLE_ROLE_RE.test(title)) return jd;
+  return `Job title: ${title}\n\n${jd}`;
+}
+
+async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company = '', jobTitle = '' }) {
   if (!env.BROWSER) throw new Error('BROWSER binding is not configured.');
+  const jd = withJobTitle(rawJd, jobTitle);
 
   const browser = await puppeteer.launch(env.BROWSER);
   try {
@@ -909,7 +923,7 @@ function createResumeMcpServer(env, baseUrl) {
         company: safeCompany,
         jobTitle: safeTitle,
       });
-      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi, pages, company: safeCompany });
+      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi, pages, company: safeCompany, jobTitle: safeTitle });
       const id = await storePdf(env, pdf, name);
       const url = id ? `${baseUrl}${FILE_ROUTE_PREFIX}${id}` : null;
       await recordHistory(env, {
@@ -1069,7 +1083,7 @@ async function handleTailorPdf(request, env) {
       company,
       jobTitle,
     });
-    const { pdf, meta } = await generatePdf(env, { master, jd, ai, pages: body.pages, company });
+    const { pdf, meta } = await generatePdf(env, { master, jd, ai, pages: body.pages, company, jobTitle });
     const id = await storePdf(env, pdf, filename);
     await recordHistory(env, {
       status: 'ok',

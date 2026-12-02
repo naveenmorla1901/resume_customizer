@@ -124,6 +124,10 @@ function sectionWeightForTerm(sections, term) {
 
 const GENERIC_HEADING_RE = /^(?:title\s*:|url\s+source|markdown\s+content|published\s+time|back\s+to\s+(?:all\s+)?jobs?|view\s+(?:all\s+)?jobs?|apply(?:\s+now)?|save\s+(?:this\s+)?job|create\s+(?:a\s+)?job\s+alert|about(?:\s+the)?(?:\s+(?:team|role|us|company|position|job|opportunity))?|the\s+(?:team|role|company|opportunity)|overview|summary|responsibilities|key\s+responsibilities|what\s+you(?:'|’)?ll\s+(?:do|need|be\s+doing)|what\s+we(?:'|’)?re\s+looking\s+for|who\s+you\s+are|requirements|qualifications|preferred(?:\s+qualifications)?|minimum\s+qualifications|basic\s+qualifications|benefits|perks|compensation|salary|pay\s+range|location|department|job\s+description|job\s+type|employment\s+type|in\s+this\s+(?:role|position)|you\s+(?:will|might|may|should)|day[ -]to[ -]day|reports?\s+to|why\s+(?:join|openai|us)|equal\s+opportunity)(?=\s|:|$)/i;
 
+// Cookie banners, consent dialogs and sign-in prompts that a fetched job page
+// can put above the posting.
+const PAGE_CHROME_RE = /\b(?:cookies?|privacy|consent|accept\s+all|reject\s+all|manage\s+preferences|sign\s+in|log\s+in|create\s+(?:an\s+)?account)\b/i;
+
 function looksLikeTitle(line = '') {
   const value = String(line || '').trim();
   if (!value || value.length > 90) return false;
@@ -160,7 +164,12 @@ function stripRecruiterNoise(line = '') {
 export function extractJobTitle(jd = '') {
   const text = String(jd).trim();
   if (!text) return '';
-  const explicit = text.match(/(?:job title|position|role)\s*[:\-–—]\s*([^\n]{3,90})/i);
+  const roleNoun = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|operator|technician|administrator|researcher|director|coordinator|strategist|statistician|programmer|intern|assistant)s?\b/i;
+  // Only a labelled line ("Job title: …" at the start of a line) counts, and
+  // only when it names a role. "About the role - Language-model integration"
+  // is a section heading, not a title.
+  const explicitMatch = text.match(/^[ \t]*(?:job\s+title|position(?:\s+title)?|role(?:\s+title)?)\s*[:\-–—]\s*([^\n]{3,90})/im);
+  const explicit = explicitMatch && roleNoun.test(explicitMatch[1]) ? explicitMatch : null;
   const lines = text
     .split(/\r?\n/)
     .map((line) => stripRecruiterNoise(line
@@ -171,16 +180,15 @@ export function extractJobTitle(jd = '') {
       .trim()))
     .filter(Boolean);
   const titleLines = lines.slice(0, 80).filter((line) => (
-    line.length <= 100 && !GENERIC_HEADING_RE.test(line) && !GREETING_RE.test(line)
+    line.length <= 100 && !GENERIC_HEADING_RE.test(line) && !GREETING_RE.test(line) && !PAGE_CHROME_RE.test(line)
   ));
   const known = titleLines.find((line) => {
     const lower = line.toLowerCase();
     return looksLikeTitle(line) && ROLE_TITLES.some((t) => lower.startsWith(t));
   });
-  const roleNoun = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|operator|technician|administrator|researcher|director|coordinator|strategist|statistician|programmer)s?\b/i;
-  const fallback = titleLines.find((line) => looksLikeTitle(line) && roleNoun.test(line))
-    || titleLines.find(looksLikeTitle)
-    || '';
+  // A title must name a role. Any other short line ("Your Privacy Matters",
+  // the company name, a section heading) would end up in the summary.
+  const fallback = titleLines.find((line) => looksLikeTitle(line) && roleNoun.test(line)) || '';
   let title = stripRecruiterNoise(explicit?.[1] || '') || known || fallback;
   title = stripRecruiterNoise(title)
     .replace(PAGE_NOISE_RE, '')
@@ -447,12 +455,23 @@ export function keywordNames(report) {
  * Extract a few "other" JD terms that are not in the taxonomy. These are
  * shown as review items, never auto-added to the resume.
  */
+// Posting metadata, not skills: work arrangement, level, employment type,
+// schedule, department, location. A bullet line with any of these is skipped
+// whole, so "Hybrid, White Plains, NY" does not leak "White Plains".
+const JOB_META_RE = /\b(?:hybrid|remote|on-?site|in[- ]office|full[- ]time|part[- ]time|contract(?:or)?|temporary|permanent|internship|senior|junior|mid[- ]level|entry[- ]level|dept|department|division|location|schedule|shift|salary|pay\s+range|benefits|requisition|job\s+(?:id|code|family|type)|m\s*-\s*f|mon(?:day)?\s*[-–]\s*fri(?:day)?|\d{1,2}\s*(?:am|pm)|years?|degree|bachelor|master'?s|ph\.?d|enrolled|travel|sponsorship|visa)\b/i;
+const US_PLACE_RE = /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,\s*(?:[A-Z]{2}|USA?|United States)\b/;
+// A chunk that starts with a verb ("Develop APIs") is a duty, and one that
+// ends with people ("Partner Engineers") is a team, not a tool.
+const DUTY_START_RE = /^(?:develop|build|design|create|manage|support|ensure|work|lead|drive|deliver|collaborate|partner|maintain|implement|perform|provide|use|apply|write|own|help|analy[sz]e|communicate|present|deploy|monitor|test|review|engineer|architect|operate|find|define|prepare|integrate|frame|influence|contribute|participate|mentor|coordinate|document|translate|identify|research|evaluate|improve|optimi[sz]e|automate|currently)\b/i;
+const PEOPLE_END_RE = /\b(?:engineers?|scientists?|analysts?|managers?|partners?|leaders?|leadership|stakeholders?|teams?|developers?|designers?|executives?|customers?|clients?|users?|members?|experts?|peers)$/i;
+
 export function extractUnknownTerms(jd = '', resumeText = '') {
   const text = String(jd);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[-•*]/.test(l));
   const candidates = [];
   for (const line of lines) {
     const clean = line.replace(/^[-•*]\s*/, '');
+    if (JOB_META_RE.test(clean) || US_PLACE_RE.test(clean)) continue;
     for (const chunk of clean.split(/[,;|]/)) {
       const value = chunk
         .replace(/\([^)]*\)/g, '')
@@ -461,6 +480,8 @@ export function extractUnknownTerms(jd = '', resumeText = '') {
         .trim();
       if (value.length < 3 || value.length > 40) continue;
       if (!/[A-Z]/.test(value)) continue;
+      if (/[:"“”]/.test(value)) continue;
+      if (DUTY_START_RE.test(value) || PEOPLE_END_RE.test(value)) continue;
       if (TAXONOMY.some((t) => countTerm(value, t) > 0)) continue;
       if (countTerm(resumeText, { name: value, aliases: [] }) > 0) continue;
       candidates.push(value);

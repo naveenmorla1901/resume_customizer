@@ -204,6 +204,8 @@ export function focusTermsFromJd(jd = '', areas = [], limit = 8) {
   return terms.slice(0, limit);
 }
 
+const ROLE_NOUN_RE = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|operator|technician|administrator|researcher|director|coordinator|strategist|statistician|programmer)s?\b/i;
+
 export function focusSentence(analysis = {}) {
   const title = withoutJuniorLevel(compactTitle(analysis.title || '', { maxWords: 8, maxChars: 72 }))
     .replace(/[.\s]+$/, '')
@@ -216,10 +218,12 @@ export function focusSentence(analysis = {}) {
     .slice(0, 3)
     .map((area) => area.label);
 
-  if (!title && !practices.length) return '';
-  const target = title ? `Targeting ${title} roles` : 'Targeting this role';
+  // Only a real role title ("Data Engineer") may follow "Targeting". Without
+  // one, the focus areas stand on their own instead of "Targeting this role".
+  const roleTitle = ROLE_NOUN_RE.test(title) ? title : '';
+  if (!roleTitle) return practices.length ? `Core strengths include ${joinNatural(practices)}.` : '';
   const evidence = practices.length
     ? `, with transferable evidence in ${joinNatural(practices)}`
     : '';
-  return `${target}${evidence}.`;
+  return `Targeting ${roleTitle} roles${evidence}.`;
 }

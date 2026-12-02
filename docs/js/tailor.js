@@ -448,6 +448,8 @@ function chooseHeadline(analysis) {
   return rule ? rule.text : 'Data Scientist';
 }
 
+const MAX_EXPERTISE = 7;
+
 function chooseSkills(analysis, master) {
   const matched = analysis.matched.filter((k) => k.score);
   const priority = [
@@ -471,26 +473,32 @@ function chooseSkills(analysis, master) {
   };
   // Prefer concrete tools that actually appear in the skills section over
   // broad taxonomy labels such as "Dashboarding" or "Business Intelligence".
+  // Umbrella labels say nothing a recruiter can check; name tools instead
+  // when there are enough of them.
+  const umbrella = new Set(['artificial intelligence', 'data science', 'data analytics', 'analytics']);
   const preferred = matched.filter((keyword) => isMasterSkill(keyword.name));
-  const pool = preferred.length >= 3 ? preferred : matched;
+  const basePool = preferred.length >= 3 ? preferred : matched;
+  const specific = basePool.filter((keyword) => !umbrella.has(keyword.name.toLowerCase()));
+  const pool = specific.length >= 4 ? specific : basePool;
   const chosen = [];
+  const has = (name) => chosen.some((c) => c.toLowerCase() === name.toLowerCase());
+  const add = (name) => {
+    if (chosen.length >= MAX_EXPERTISE || has(name)) return;
+    // "Experimentation" already covers A/B tests; listing both reads as padding.
+    if (/^a\/b testing$/i.test(name) && has('Experimentation')) return;
+    chosen.push(name);
+  };
   // Experimentation is a high-signal growth/analytics term. If the job asks
   // for it and the resume already proves it through A/B tests, keep the word
   // in the page-one summary instead of leaving it only in a skills group.
   const experimentation = matched.find((k) => k.name === 'Experimentation');
-  if (experimentation) chosen.push(experimentation.name);
+  if (experimentation) add(experimentation.name);
   for (const category of priority) {
-    for (const keyword of pool.filter((k) => k.category === category)) {
-      if (chosen.length >= 9) break;
-      if (!chosen.some((c) => c.toLowerCase() === keyword.name.toLowerCase())) chosen.push(keyword.name);
-    }
+    for (const keyword of pool.filter((k) => k.category === category)) add(keyword.name);
   }
-  for (const keyword of pool) {
-    if (chosen.length >= 9) break;
-    if (!chosen.some((c) => c.toLowerCase() === keyword.name.toLowerCase())) chosen.push(keyword.name);
-  }
+  for (const keyword of pool) add(keyword.name);
   if (!chosen.length) return 'Python, SQL, machine learning, and cloud data platforms';
-  return chosen.map((name) => name.replace('Scikit Learn', 'scikit-learn')).join(', ');
+  return joinNatural(chosen.map((name) => name.replace('Scikit Learn', 'scikit-learn')));
 }
 
 function latestRoleHighlights(master, analysis) {
@@ -562,16 +570,37 @@ export function buildLocalSummary(master, analysis) {
   return shrinkSummary(summary, 640);
 }
 
+// Dropped first, in this order, when the summary must shrink. Enrollment
+// ("Currently pursuing an M.S. …") is what grad roles screen on, so it stays.
+const SHRINK_ORDER = [
+  /^(?:Targeting|Core strengths)\b/i,
+  /^Working knowledge\b/i,
+  /^Track record\b/i,
+  /^Most recently\b/i,
+];
+const KEEP_SENTENCE_RE = /^Currently pursuing\b/i;
+
 export function shrinkSummary(summary, maxChars = 480) {
   const text = normalizeText(summary);
   if (text.length <= maxChars) return text;
-  const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
-  let out = '';
-  for (const sentence of sentences) {
-    if ((out + sentence).length > maxChars) break;
-    out += sentence;
+  // Split only at a sentence end followed by a capital (or bold), so "M.S. in"
+  // and "Node.js" stay whole.
+  const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z*])/);
+  const plain = (sentence) => sentence.replace(/\*\*/g, '');
+  const length = () => sentences.join(' ').length;
+  for (const pattern of SHRINK_ORDER) {
+    if (length() <= maxChars) break;
+    const index = sentences.findIndex((sentence, i) => i > 0 && pattern.test(plain(sentence)));
+    if (index > 0) sentences.splice(index, 1);
   }
-  if (out.trim().length >= 120) return out.trim();
+  while (length() > maxChars && sentences.length > 1) {
+    let index = sentences.length - 1;
+    while (index > 0 && KEEP_SENTENCE_RE.test(plain(sentences[index]))) index -= 1;
+    if (index <= 0) break;
+    sentences.splice(index, 1);
+  }
+  const out = sentences.join(' ');
+  if (out.length <= maxChars && out.length >= 120) return out;
   const slice = text.slice(0, maxChars);
   const cut = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf(', '), slice.lastIndexOf('; '), slice.lastIndexOf(' '));
   return `${slice.slice(0, cut > maxChars * 0.55 ? cut : slice.length).trim().replace(/[.,;:]$/, '')}.`;
@@ -683,6 +712,7 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
       existing: entry.bullets,
       limit: limit + 2,
       scales: scalePhrases(latest.bullets || []),
+      evidence: resumeToText(master),
     })
       // A one-clause line ("Shipped models with Docker.") reads as filler to a
       // recruiter; keep only bullets with enough substance.
@@ -732,16 +762,22 @@ function toolLikeTerms(jd, resumeText) {
 }
 
 const MAX_ADDED_KEYWORDS = 14;
-const MAX_SUMMARY_KEYWORDS = 5;
+const MAX_SUMMARY_KEYWORDS = 4;
 const ADDITIONAL_GROUP = 'Additional Skills';
 
-function insertAfterTargetSentence(summary = '', sentence = '') {
+/**
+ * Place the "Working knowledge of …" sentence after the proven strengths
+ * ("Deep expertise in …") and before "Most recently, …", so the summary
+ * leads with real experience and added keywords come last.
+ */
+function insertWorkingKnowledge(summary = '', sentence = '') {
   const text = normalizeText(summary);
   if (!text) return sentence;
   // Split only at a sentence end followed by a capital so "Node.js" stays whole.
-  const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z])/);
-  const targetIndex = sentences.findIndex((item) => /^Targeting\b/i.test(item));
-  const at = targetIndex >= 0 ? targetIndex + 1 : Math.min(1, sentences.length);
+  const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z*])/);
+  const plain = (item) => item.replace(/\*\*/g, '');
+  const recent = sentences.findIndex((item, i) => i > 0 && /^(?:Most recently|Currently pursuing)\b/i.test(plain(item)));
+  const at = recent > 0 ? recent : sentences.length;
   sentences.splice(at, 0, sentence);
   return normalizeText(sentences.join(' '));
 }
@@ -822,7 +858,7 @@ export function addJdKeywords(plan, master, jd) {
     // better in lower case inside a sentence. Acronyms stay upper case.
     .map((name) => (genericTerms.has(name) && name !== name.toUpperCase() ? name.toLowerCase() : name));
   const summary = summaryTerms.length
-    ? insertAfterTargetSentence(plan.summary, `Working knowledge of ${joinNatural(summaryTerms)}.`)
+    ? insertWorkingKnowledge(plan.summary, `Working knowledge of ${joinNatural(summaryTerms)}.`)
     : plan.summary;
 
   return {

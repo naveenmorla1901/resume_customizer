@@ -46,7 +46,8 @@ function displayAliases(term) {
 function termRegex(term) {
   const aliases = displayAliases(term).map(escapeRegExp);
   if (!aliases.length) return null;
-  return new RegExp(`(?<![A-Za-z0-9])(${aliases.join('|')})(?![A-Za-z0-9])`, 'i');
+  // A slash joins one phrase ("LLM/GenAI"); bolding half of it looks broken.
+  return new RegExp(`(?<![A-Za-z0-9/])(${aliases.join('|')})(?![A-Za-z0-9/])`, 'i');
 }
 
 function boldFirstOutsideBold(text, regex) {

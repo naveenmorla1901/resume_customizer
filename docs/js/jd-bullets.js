@@ -70,6 +70,27 @@ const OTHER_HEADING_RE = /^(?:requirements|required|qualifications|minimum|basic
 
 const TERMS = TAXONOMY.filter((term) => term.score !== false);
 
+// Lines that describe the job, not work someone did: traits ("maintain
+// expertise in …"), scope words ("assigned", "the role owns", "as needed"),
+// dangling pronouns ("pipelines that feed it"), menus ("or other approved
+// languages"), and quoted slogans ("find the "story" in the data").
+const TRAIT_RE = /^\S+\s+(?:\S+\s+)?(?:expertise|knowledge|understanding|familiarity|proficiency|passion|curiosity|ability|abilities|skills?|awareness)\b/i;
+const NOT_WORK_RE = /\b(?:assigned|approved|as\s+needed|as\s+required|as\s+appropriate|other\s+duties|the\s+role|this\s+role|the\s+position|this\s+position|or\s+other|and\/or|etc)\b/i;
+const DANGLING_RE = /\b(?:it|them|this|these|those)(?:[.,;]|$)|\bthat\s+feed\s+it\b/;
+const QUOTE_RE = /["“”]/;
+
+// Job titles and team names a JD capitalizes mid-sentence ("with Engineers,
+// Product Managers, and Business Partners") read as shouting in a bullet.
+const ROLE_CAPS_RE = /(?<=\S\s)(?:(?:Software|Data|ML|Machine Learning|Product|Business|Program|Project|Platform|Partner)\s+)?(?:Engineers?|Scientists?|Analysts?|Managers?|Partners?|Leaders?|Stakeholders?|Executives?|Designers?|Researchers?|Developers?|Teams?)\b/g;
+
+function lowerRoleNouns(text) {
+  return text.replace(ROLE_CAPS_RE, (match) => match.replace(/\b([A-Z])([a-z]+)\b/g, (word, first, rest) => `${first.toLowerCase()}${rest}`));
+}
+
+function usableLine(line) {
+  return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line);
+}
+
 // Swap the opening verb so a bullet does not read as the JD's sentence.
 const VERB_SYNONYMS = {
   designed: 'Architected', built: 'Engineered', developed: 'Built', deployed: 'Shipped',
@@ -168,8 +189,11 @@ function toPastTense(line) {
   if (!converted) return '';
   // A later "… and establish X" clause keeps the tense consistent. Words that
   // are usually nouns after "and" ("data and model performance") are skipped.
-  const text = words.join(' ').replace(/(\s(?:and|&)\s)([a-z-]+)\b/g, (match, joiner, word) => {
+  const text = words.join(' ').replace(/(\s(?:and|&)\s)([a-z-]+)\b/g, (match, joiner, word, offset, whole) => {
     if (!PAST.has(word)) return match;
+    // ", prepare, and integrate data" closes a list of verbs after "to";
+    // changing only the last one gives "prepare, and integrated".
+    if (/,$/.test(whole.slice(0, offset))) return match;
     const gerund = /ing$/.test(word);
     const base = gerund ? word.replace(/ing$/, '') : word;
     if (NOUNISH.has(base) || NOUNISH.has(`${base}e`)) return match;
@@ -208,7 +232,7 @@ function overlaps(a, b) {
  * @param {{existing?: string[], limit?: number}} opts
  * @returns {string[]} up to `limit` past-tense bullets, most JD-relevant first
  */
-export function responsibilityBullets(jd = '', { existing = [], limit = 3, scales = [] } = {}) {
+export function responsibilityBullets(jd = '', { existing = [], limit = 3, scales = [], evidence = '' } = {}) {
   const candidates = [];
   let inResponsibilities = false;
   String(jd || '').split(/\r?\n/).forEach((rawLine, index) => {
@@ -225,9 +249,16 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, scale
     if (line.length < 35 || line.length > 230) return;
     if (NOISE_RE.test(rawLine)) return;
     if (/\b(?:we|you|us|i)\b/i.test(line)) return;
-    const bullet = toPastTense(line);
-    if (!bullet) return;
-    const score = keywordHits(bullet) + (inResponsibilities ? 2 : 0);
+    if (!usableLine(line)) return;
+    const converted = toPastTense(line);
+    if (!converted) return;
+    const bullet = lowerRoleNouns(converted);
+    const hits = keywordHits(bullet);
+    // A bullet must name at least one skill the resume already shows;
+    // otherwise it is a claim ("pricing dynamics", "live traffic
+    // experiments") nothing else on the page backs up.
+    if (evidence && !TERMS.some((term) => countTerm(bullet, term) > 0 && countTerm(evidence, term) > 0)) return;
+    const score = hits + (inResponsibilities ? 2 : 0);
     candidates.push({ bullet, score, index });
   });
 

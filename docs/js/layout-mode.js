@@ -209,8 +209,10 @@ export function setSummaryYears(summary = '', years = ONE_PAGE_YEARS) {
 // must shrink. The opening sentence (title, years, domains) always stays.
 const LOW_VALUE_SENTENCES = [
   /^(?:Targeting|Core strengths)\b/i,
-  /^Most recently\b/i,
+  // Added JD keywords are already in the skills section; the latest role's
+  // real results are worth more in the summary, so they go last.
   /^Working knowledge\b/i,
+  /^Most recently\b/i,
 ];
 
 export function trimSummary(summary = '', maxChars = ONE_PAGE_SUMMARY_CHARS) {
