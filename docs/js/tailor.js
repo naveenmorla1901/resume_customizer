@@ -974,7 +974,7 @@ export function resumePlainText(master, plan) {
   const p = data.profile || {};
   const lines = [];
   if (p.name) lines.push(p.name);
-  const contact = [p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
+  const contact = [p.location, p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
   if (contact.length) lines.push(contact.join('  •  '));
   lines.push('', 'PROFESSIONAL SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
   lines.push('', 'WORK EXPERIENCE');

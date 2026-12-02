@@ -196,6 +196,10 @@ export function extractJobTitle(jd = '') {
     .split(/[|•]/)[0]
     .replace(/\s*[—–-]\s*(?:remote|hybrid|onsite|on-site|contract|full[ -]time|part[ -]time).*$/i, '')
     .replace(/\s*\([^)]*\)\s*$/, '')
+    // ATS title searches use the full word ("Senior Machine Learning
+    // Engineer"), and the "." in "Sr." would end the summary's first sentence.
+    .replace(/\bSr\b\.?/g, 'Senior')
+    .replace(/\bJr\b\.?/g, 'Junior')
     .trim();
   return title.slice(0, 90);
 }
@@ -464,6 +468,18 @@ const US_PLACE_RE = /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,\s*(?:[A-Z]{2}|USA?|United
 // ends with people ("Partner Engineers") is a team, not a tool.
 const DUTY_START_RE = /^(?:develop|build|design|create|manage|support|ensure|work|lead|drive|deliver|collaborate|partner|maintain|implement|perform|provide|use|apply|write|own|help|analy[sz]e|communicate|present|deploy|monitor|test|review|engineer|architect|operate|find|define|prepare|integrate|frame|influence|contribute|participate|mentor|coordinate|document|translate|identify|research|evaluate|improve|optimi[sz]e|automate|currently)\b/i;
 const PEOPLE_END_RE = /\b(?:engineers?|scientists?|analysts?|managers?|partners?|leaders?|leadership|stakeholders?|teams?|developers?|designers?|executives?|customers?|clients?|users?|members?|experts?|peers)$/i;
+// Workday/ATS sidebars and footers: "Posted Yesterday", "JR45011",
+// "49 Locations", "USA, CO, Boulder", bank disclaimers.
+const PAGE_META_LINE_RE = /^(?:posted\b|\d+\s+locations?\b|(?:usa|us|united states)\b)|\b(?:locations?|fdic|n\.a\.|not\s+a\s+bank|equal\s+opportunity)\b/i;
+// Role titles anywhere in the chunk ("Software Engineer II").
+const ROLE_WORD_RE = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|director|intern|associate)s?\b/i;
+// Traits and generic nouns a posting lists as "skills".
+const SOFT_WORD_RE = /\b(?:skills?|entry|collaboration|communication|partnership|leadership|mentorship|mentoring|coaching|documentation|sharing|publishing|estimating|privacy|semantics|demonstrations?|analytical|self[- ]driven|results[- ]oriented|detail[- ]oriented|teamwork|ownership|curiosity|valley|area|region|deadlines?|attitude|mindset|passion)\b/i;
+// What a tool name looks like: an acronym (TMS, HIPAA), inner capitals
+// (vLLM, PySpark), a digit or symbol (C#, .NET, GPT-4).
+const TECH_SHAPE_RE = /[A-Z]{2,}|[a-z][A-Z]|\d|[#+]|\.[A-Za-z]/;
+// A line that lists tools gives single words like "Playwright" context.
+const TOOL_CONTEXT_RE = /\b(?:tools?|platforms?|frameworks?|technolog(?:y|ies)|libraries|stack|such\s+as|e\.g\.?|like|including|experience\s+with|familiarity\s+with|knowledge\s+of|proficien\w+\s+(?:in|with))\b/i;
 
 export function extractUnknownTerms(jd = '', resumeText = '') {
   const text = String(jd);
@@ -471,17 +487,31 @@ export function extractUnknownTerms(jd = '', resumeText = '') {
   const candidates = [];
   for (const line of lines) {
     const clean = line.replace(/^[-•*]\s*/, '');
-    if (JOB_META_RE.test(clean) || US_PLACE_RE.test(clean)) continue;
-    for (const chunk of clean.split(/[,;|]/)) {
+    if (JOB_META_RE.test(clean) || US_PLACE_RE.test(clean) || PAGE_META_LINE_RE.test(clean)) continue;
+    const chunks = clean.split(/[,;|]/);
+    // "- Partnership", "- Flex", "- Boston": a one-item bullet is a sidebar
+    // tag, not a tool list, unless the item itself looks like a tool.
+    const listContext = chunks.length >= 2 && TOOL_CONTEXT_RE.test(clean);
+    // "Machine Learning Engineer, Platform" is a related-jobs link; its other
+    // pieces ("Platform") are team names, not tools.
+    if (!listContext && ROLE_WORD_RE.test(clean)) continue;
+    for (const chunk of chunks) {
       const value = chunk
         .replace(/\([^)]*\)/g, '')
+        .replace(/[()]/g, '')
         .replace(/\b(?:experience|knowledge|familiarity|proficiency|with|in|using|of|and|or)\b/gi, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      if (value.length < 3 || value.length > 40) continue;
+      if (value.length < 2 || value.length > 40) continue;
       if (!/[A-Z]/.test(value)) continue;
-      if (/[:"“”]/.test(value)) continue;
+      if (/[:"“”]/.test(value) || /\.$/.test(value) || /\d{4,}/.test(value)) continue;
       if (DUTY_START_RE.test(value) || PEOPLE_END_RE.test(value)) continue;
+      if (ROLE_WORD_RE.test(value) || SOFT_WORD_RE.test(value)) continue;
+      if (!TECH_SHAPE_RE.test(value) && !listContext) continue;
+      // Sentence fragments ("Help partner engineers solve problems in Studio")
+      // are not names; a tool name is at most three capitalized words.
+      const words = value.split(/\s+/);
+      if (words.length > 3 || !words.every((word) => /^[A-Z0-9.#+-]|^[a-z]+[A-Z]/.test(word))) continue;
       if (TAXONOMY.some((t) => countTerm(value, t) > 0)) continue;
       if (countTerm(resumeText, { name: value, aliases: [] }) > 0) continue;
       candidates.push(value);

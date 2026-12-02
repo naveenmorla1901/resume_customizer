@@ -107,6 +107,10 @@ function contactLine(docx, profile) {
     underline: opts.underline ? {} : undefined,
   }));
   add('• ');
+  if (profile.location) {
+    add(profile.location);
+    add(sep);
+  }
   add(profile.phone);
   add(sep);
   add(profile.email);

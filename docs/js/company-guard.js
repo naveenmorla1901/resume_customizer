@@ -18,7 +18,10 @@ north america americas europe new york san francisco seattle austin boston chica
 monday friday january february march april may june july august september october november december
 engineer engineers scientist scientists machine learning artificial intelligence ai ml applied research platform
 platforms cloud software systems services solutions technology technologies group labs inc. corp corporation
-principal lead manager director head intern internship program graduate university`.split(/\s+/).filter(Boolean));
+principal lead manager director head intern internship program graduate university
+developer developers analyst analysts architect architects consultant consultants specialist specialists
+administrator researcher researchers coordinator strategist statistician programmer technician operator designer
+designers associate assistant`.split(/\s+/).filter(Boolean));
 
 const CANDIDATE = "[A-Z][A-Za-z0-9&.'’-]*(?:\\s+[A-Z][A-Za-z0-9&.'’-]*){0,2}";
 const PATTERNS = [

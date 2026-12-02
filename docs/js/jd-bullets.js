@@ -5,7 +5,7 @@
  */
 import { TAXONOMY } from './taxonomy.js';
 import { countTerm } from './ats.js';
-import { normalizeText } from './util.js';
+import { PAGE_NOISE_RE, normalizeText } from './util.js';
 
 const IRREGULAR = {
   build: 'built', lead: 'led', drive: 'drove', run: 'ran', write: 'wrote', make: 'made',
@@ -13,6 +13,8 @@ const IRREGULAR = {
   find: 'found', oversee: 'oversaw', undertake: 'undertook', set: 'set', put: 'put',
   plan: 'planned', ship: 'shipped', map: 'mapped', commit: 'committed', control: 'controlled',
   forecast: 'forecasted', spearhead: 'spearheaded', 'fine-tune': 'fine-tuned',
+  troubleshoot: 'troubleshot', choose: 'chose', seek: 'sought', understand: 'understood',
+  think: 'thought', meet: 'met', win: 'won', sell: 'sold', spend: 'spent', send: 'sent',
 };
 
 const REGULAR = [
@@ -31,6 +33,8 @@ const REGULAR = [
   'interpret', 'iterate', 'mine', 'modernize', 'package', 'pilot', 'quantify', 'refactor',
   'secure', 'simulate', 'standardize', 'synthesize', 'tune', 'upgrade', 'architect', 'detect',
   'predict', 'segment', 'label', 'annotate', 'query', 'aggregate', 'transform', 'consolidate',
+  'enhance', 'refine', 'assess', 'select', 'adopt', 'gather', 'author', 'scope', 'unblock',
+  'diagnose', 'stabilize', 'evolve', 'expand', 'reduce', 'increase', 'educate', 'demo',
 ];
 
 const NOUNISH = new Set([
@@ -75,7 +79,11 @@ const TERMS = TAXONOMY.filter((term) => term.score !== false);
 // dangling pronouns ("pipelines that feed it"), menus ("or other approved
 // languages"), and quoted slogans ("find the "story" in the data").
 const TRAIT_RE = /^\S+\s+(?:\S+\s+)?(?:expertise|knowledge|understanding|familiarity|proficiency|passion|curiosity|ability|abilities|skills?|awareness)\b/i;
-const NOT_WORK_RE = /\b(?:assigned|approved|as\s+needed|as\s+required|as\s+appropriate|other\s+duties|the\s+role|this\s+role|the\s+position|this\s+position|or\s+other|and\/or|etc)\b/i;
+const NOT_WORK_RE = /\b(?:assigned|approved|as\s+needed|as\s+required|as\s+appropriate|other\s+duties|the\s+role|this\s+role|the\s+position|this\s+position|or\s+other|and\/or|etc|(?:including\s+)?experience\s+(?:with|in)|familiarity\s+with|knowledge\s+of|or\s+similar)\b|;|,\s+or\s/i;
+// Openers a recruiter reads as a junior or passive part in the work; such a
+// line is used only when nothing stronger is left.
+const WEAK_START_RE = /^(?:assisted|helped|supported|contributed|participated|utilized|used|worked|built\s+relationships|enabled)\b/i;
+const ROLE_END_RE = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|director|intern)s?$/i;
 const DANGLING_RE = /\b(?:it|them|this|these|those)(?:[.,;]|$)|\bthat\s+feed\s+it\b/;
 const QUOTE_RE = /["“”]/;
 
@@ -87,8 +95,14 @@ function lowerRoleNouns(text) {
   return text.replace(ROLE_CAPS_RE, (match) => match.replace(/\b([A-Z])([a-z]+)\b/g, (word, first, rest) => `${first.toLowerCase()}${rest}`));
 }
 
+// Requirement lines that start with the trait itself ("Understanding of AI
+// technologies", "Experience with …"), and asides set off by a dash.
+const REQUIREMENT_START_RE = /^(?:understanding|knowledge|familiarity|experience|proficiency|expertise|exposure|comfort|fluency|background)\b/i;
+const DASH_ASIDE_RE = /\s[-–—]\s/;
+
 function usableLine(line) {
-  return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line);
+  return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
+    && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line);
 }
 
 // Swap the opening verb so a bullet does not read as the JD's sentence.
@@ -98,7 +112,9 @@ const VERB_SYNONYMS = {
   implemented: 'Delivered', managed: 'Owned', monitored: 'Tracked', analyzed: 'Evaluated',
   evaluated: 'Assessed', optimized: 'Improved', improved: 'Enhanced', maintained: 'Operated',
   mentored: 'Coached', established: 'Instituted', defined: 'Shaped', drove: 'Led',
-  worked: 'Partnered', supported: 'Enabled', automated: 'Streamlined', conducted: 'Ran',
+  // "worked with large datasets" is not partnering and "supported architects"
+  // is not enabling them, so those keep their own verb.
+  utilized: 'Used', automated: 'Streamlined', conducted: 'Ran',
   performed: 'Executed', researched: 'Investigated', translated: 'Converted', owned: 'Led',
 };
 
@@ -194,6 +210,16 @@ function toPastTense(line) {
     // ", prepare, and integrate data" closes a list of verbs after "to";
     // changing only the last one gives "prepare, and integrated".
     if (/,$/.test(whole.slice(0, offset))) return match;
+    // "by building prototypes and run evaluations": the verb after "and"
+    // continues the "-ing" phrase, so it becomes "running", not "ran".
+    if (/\b(?:by|while|when|through)\s+[a-z-]+ing\b[^,.;]*$/i.test(whole.slice(0, offset))) {
+      if (/ing$/.test(word)) return match;
+      const base = PAST.has(word.replace(/s$/, '')) ? word.replace(/s$/, '') : word;
+      // "run" -> "running", "make" -> "making", "build" -> "building".
+      const form = /^(?:run|set|put|plan|ship|map|commit|control|scan)$/.test(base) ? `${base}${base.slice(-1)}ing`
+        : /[^e]e$/.test(base) ? `${base.slice(0, -1)}ing` : `${base}ing`;
+      return `${joiner}${form}`;
+    }
     const gerund = /ing$/.test(word);
     const base = gerund ? word.replace(/ing$/, '') : word;
     if (NOUNISH.has(base) || NOUNISH.has(`${base}e`)) return match;
@@ -206,7 +232,11 @@ function toPastTense(line) {
 function cleanLine(raw) {
   let line = normalizeText(String(raw || '')
     .replace(/^\s*(?:[-•*▪●◦–]|\d+[.)])\s*/, '')
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1'));
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(PAGE_NOISE_RE, '')
+    // "(e.g., FAISS, Pinecone)" reads as a job ad; "(FAISS, Pinecone)" keeps
+    // the keywords as a statement of what was used.
+    .replace(/\((?:e\.g\.|i\.e\.|eg\.?|for example)[,:]?\s*/gi, '('));
   for (let i = 0; i < 2; i += 1) line = line.replace(LEAD_IN_RE, '');
   line = line
     .replace(/\b(?:our|your|their)\b/gi, 'the')
@@ -250,6 +280,8 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, scale
     if (NOISE_RE.test(rawLine)) return;
     if (/\b(?:we|you|us|i)\b/i.test(line)) return;
     if (!usableLine(line)) return;
+    // "Senior Applied AI Data Science Engineer" is the title, not a duty.
+    if (ROLE_END_RE.test(line) && line.split(/\s+/).length <= 8) return;
     const converted = toPastTense(line);
     if (!converted) return;
     const bullet = lowerRoleNouns(converted);
@@ -258,7 +290,7 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, scale
     // otherwise it is a claim ("pricing dynamics", "live traffic
     // experiments") nothing else on the page backs up.
     if (evidence && !TERMS.some((term) => countTerm(bullet, term) > 0 && countTerm(evidence, term) > 0)) return;
-    const score = hits + (inResponsibilities ? 2 : 0);
+    const score = hits + (inResponsibilities ? 2 : 0) - (WEAK_START_RE.test(bullet) ? 3 : 0);
     candidates.push({ bullet, score, index });
   });
 

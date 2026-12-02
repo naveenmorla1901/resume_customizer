@@ -208,6 +208,7 @@ export const TAXONOMY = [
   { name: 'Kubeflow', category: 'DevOps & MLOps', aliases: ['kubeflow'] },
   { name: 'Weights & Biases', category: 'DevOps & MLOps', aliases: ['weights & biases', 'weights and biases', 'wandb'] },
   { name: 'Airflow', category: 'DevOps & MLOps', aliases: ['airflow', 'apache airflow'] },
+  { name: 'Kafka', category: 'DevOps & MLOps', aliases: ['kafka', 'apache kafka'] },
   { name: 'Prefect', category: 'DevOps & MLOps', aliases: ['prefect'] },
   { name: 'Dagster', category: 'DevOps & MLOps', aliases: ['dagster'] },
   { name: 'DVC', category: 'DevOps & MLOps', aliases: ['dvc', 'data version control'] },
