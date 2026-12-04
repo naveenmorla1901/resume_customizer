@@ -731,13 +731,68 @@ function withJobTitle(jd = '', jobTitle = '') {
   return `Job title: ${title}\n\n${jd}`;
 }
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const BROWSER_LIMIT_RE = /429|rate limit|too many/i;
+// Keep a finished browser open this long so the next resume in a batch can
+// reuse it instead of counting against Cloudflare's new-browser limit.
+const BROWSER_KEEP_ALIVE_MS = 120_000;
+const BROWSER_MAX_WAIT_MS = 75_000;
+
+/**
+ * Get a browser without tripping Cloudflare Browser Rendering's limits on
+ * how many new browsers may start per minute and run at once: reuse an idle
+ * session when one exists, wait until a new one is allowed, and retry a 429.
+ */
+async function acquireBrowser(env) {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const sessions = await puppeteer.sessions(env.BROWSER);
+      for (const session of sessions || []) {
+        if (session.connectionId) continue; // another request is using it
+        try {
+          return await puppeteer.connect(env.BROWSER, session.sessionId);
+        } catch { /* taken or closed meanwhile; try the next one */ }
+      }
+    } catch { /* session listing is best effort */ }
+
+    let delay = 0;
+    try {
+      const limits = await puppeteer.limits(env.BROWSER);
+      if (limits && limits.allowedBrowserAcquisitions === 0) {
+        delay = Math.max(1_000, Number(limits.timeUntilNextAllowedBrowserAcquisition) || 5_000);
+      }
+    } catch { /* limits are best effort */ }
+
+    if (!delay) {
+      try {
+        return await puppeteer.launch(env.BROWSER, { keep_alive: BROWSER_KEEP_ALIVE_MS });
+      } catch (error) {
+        if (!BROWSER_LIMIT_RE.test(String(error?.message || error))) throw error;
+        delay = Math.min(20_000, 4_000 * 2 ** attempt);
+      }
+    }
+
+    if (Date.now() + delay - started > BROWSER_MAX_WAIT_MS) {
+      const error = new Error(
+        'Cloudflare browser limit reached (too many resumes at once, or the daily browser time is used up). '
+        + 'Wait a minute and try again, one resume at a time.',
+      );
+      error.status = 429;
+      throw error;
+    }
+    await wait(delay + Math.floor(Math.random() * 1_000));
+  }
+}
+
 async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company = '', jobTitle = '' }) {
   if (!env.BROWSER) throw new Error('BROWSER binding is not configured.');
   const jd = withJobTitle(rawJd, jobTitle);
 
-  const browser = await puppeteer.launch(env.BROWSER);
+  const browser = await acquireBrowser(env);
+  let page;
   try {
-    const page = await browser.newPage();
+    page = await browser.newPage();
     await page.setCacheEnabled(false);
     page.setDefaultTimeout(PDF_TIMEOUT_MS);
 
@@ -827,7 +882,9 @@ async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company
     });
     return { pdf, meta };
   } finally {
-    await browser.close();
+    // Leave the browser running (keep_alive) for the next resume to reuse.
+    try { await page?.close(); } catch { /* already gone */ }
+    try { browser.disconnect(); } catch { /* already gone */ }
   }
 }
 
