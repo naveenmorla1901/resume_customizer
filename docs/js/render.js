@@ -1,5 +1,14 @@
-import { educationList, escapeHtml, markdownToHtml } from './util.js';
+import { educationList, escapeHtml, markdownToHtml, skillSeparator } from './util.js';
 import { materializePlan, resumePlainText } from './tailor.js';
+
+// Plain one-column style (Times New Roman, black, no rules, no colored or
+// underlined links, no bold inside sentences), modeled on plain resumes that
+// recruiters read quickly. Links stay clickable but look like text.
+
+/** Body text without inline bold: "**FastAPI** endpoints" -> "FastAPI endpoints". */
+function plainHtml(text = '') {
+  return markdownToHtml(String(text).replace(/\*\*/g, ''));
+}
 
 function contactHtml(profile = {}) {
   const parts = [];
@@ -11,7 +20,7 @@ function contactHtml(profile = {}) {
     parts.push(`<a${url} target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`);
   }
   if (!parts.length) return '';
-  return `<div class="resume-contact"><span class="contact-dot">•</span> ${parts.join('<span class="contact-sep">•</span>')}</div>`;
+  return `<div class="resume-contact">${parts.join('<span class="contact-sep">|</span>')}</div>`;
 }
 
 function sectionTitle(text, extraClass = '') {
@@ -21,13 +30,15 @@ function sectionTitle(text, extraClass = '') {
 function bulletsHtml(bullets = []) {
   if (!bullets.length) return '';
   return `<div class="resume-bullets">${bullets.map((bullet) => (
-    `<div class="resume-bullet"><span class="bullet-mark">•</span><span class="bullet-text">${markdownToHtml(bullet)}</span></div>`
+    `<div class="resume-bullet"><span class="bullet-mark">•</span><span class="bullet-text">${plainHtml(bullet)}</span></div>`
   )).join('')}</div>`;
 }
 
 function jobTitleHtml(role) {
-  const left = [role.title, role.company].filter(Boolean).join(', ');
-  return `<div class="job-title"><span class="job-left">${escapeHtml(left)}</span><span class="job-dates">${escapeHtml(role.dates || '')}</span></div>`;
+  // "**Data Scientist**, Lisinski Law Firm LLC": the title is what a
+  // recruiter scans for, the employer reads as plain text after it.
+  const company = role.company ? `<span class="job-company">, ${escapeHtml(role.company)}</span>` : '';
+  return `<div class="job-title"><span class="job-left">${escapeHtml(role.title || '')}${company}</span><span class="job-dates">${escapeHtml(role.dates || '')}</span></div>`;
 }
 
 function projectLink(project = {}) {
@@ -35,18 +46,22 @@ function projectLink(project = {}) {
 }
 
 function projectTitleHtml(project) {
+  // "**Job Tracker** | Python, FastAPI, …": the name still links to the repo,
+  // but nothing on the line looks like a link.
   const link = projectLink(project);
-  const label = project.linkLabel || (/github\.com/i.test(link) ? 'GitHub' : 'Live');
   const name = link
     ? `<a class="project-name" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(project.name || '')}</a>`
     : `<span class="project-name">${escapeHtml(project.name || '')}</span>`;
   const tech = project.tech ? `<span class="project-tech"> | ${escapeHtml(project.tech)}</span>` : '';
-  const source = link
-    ? `<span class="project-tech"> | <a class="project-link" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a></span>`
-    : project.private
-      ? '<span class="project-private"> | Private project</span>'
-      : '';
-  return `<div class="project-title">${name}${tech}${source}</div>`;
+  return `<div class="project-title">${name}${tech}</div>`;
+}
+
+/** The job title as a bold line over the summary, or a plain heading. */
+function summaryHtml(data) {
+  const heading = data.targetTitle
+    ? `<div class="summary-title">${escapeHtml(data.targetTitle)}</div>`
+    : sectionTitle('PROFESSIONAL SUMMARY');
+  return `${heading}<p class="resume-summary">${plainHtml(data.summary || '')}</p>`;
 }
 
 function layoutStyle(layout, pageNumber) {
@@ -60,39 +75,36 @@ function pageOne(data, layout) {
   return `<div class="resume-page" data-page="1"${layoutStyle(layout, 1)}><div class="page-inner">
     <div class="resume-name">${escapeHtml(data.profile?.name || '')}</div>
     ${contactHtml(data.profile)}
-    ${sectionTitle('PROFESSIONAL SUMMARY')}
-    <p class="resume-summary">${markdownToHtml(data.summary || '')}</p>
-    ${sectionTitle('WORK EXPERIENCE')}
+    ${summaryHtml(data)}
+    ${sectionTitle('PROFESSIONAL EXPERIENCE')}
     ${roles.map((role) => `${jobTitleHtml(role)}${bulletsHtml(role.bullets)}`).join('')}
   </div></div>`;
 }
 
 function skillsHtml(groups = []) {
   return `<div class="resume-skills">${groups.map((group) => {
-    const separator = group.label.toLowerCase() === 'cloud' ? ' • ' : ', ';
-    return `<div class="skill-group"><strong>${escapeHtml(group.label)}:</strong> ${escapeHtml((group.items || []).join(separator))}</div>`;
+    return `<div class="skill-group"><strong>${escapeHtml(group.label)}:</strong> ${escapeHtml((group.items || []).join(skillSeparator(group)))}</div>`;
   }).join('')}</div>`;
 }
 
-function educationHtml(education, { compact = false } = {}) {
+function educationHtml(education) {
+  // One line per degree, "**Degree**, School ........ dates", with any
+  // coursework on the line below.
   return educationList(education).map((edu) => {
-    if (compact) {
-      // One line per degree: "SCHOOL, Degree ........ dates".
-      const degree = edu.degree ? `<span class="education-inline-degree">, ${escapeHtml(edu.degree)}</span>` : '';
-      return `<div class="education-block"><div class="job-title education-title"><span class="job-left">${escapeHtml(edu.school || '')}${degree}</span><span class="job-dates">${escapeHtml(edu.dates || '')}</span></div></div>`;
-    }
-    return `<div class="education-block">
-      <div class="job-title education-title"><span class="job-left">${escapeHtml(edu.school || '')}</span><span class="job-dates">${escapeHtml(edu.dates || '')}</span></div>
-      ${edu.degree ? `<div class="education-degree">${escapeHtml(edu.degree)}</div>` : ''}
-      ${edu.coursework ? `<div class="education-coursework"><strong>Coursework:</strong> ${escapeHtml(edu.coursework)}</div>` : ''}
-    </div>`;
+    const left = edu.degree
+      ? `${escapeHtml(edu.degree)}<span class="job-company">, ${escapeHtml(edu.school || '')}</span>`
+      : escapeHtml(edu.school || '');
+    const coursework = edu.coursework
+      ? `<div class="education-coursework">Coursework: ${escapeHtml(edu.coursework)}</div>`
+      : '';
+    return `<div class="education-block"><div class="job-title education-title"><span class="job-left">${left}</span><span class="job-dates">${escapeHtml(edu.dates || '')}</span></div>${coursework}</div>`;
   }).join('');
 }
 
 function certificationsHtml(certs = []) {
   if (!certs.length) return '';
-  return `${sectionTitle('ACCOMPLISHMENTS / CERTIFICATIONS')}
-    ${bulletsHtml(certs.map((cert) => cert.org ? `**${cert.org}:** ${cert.items}` : cert.items))}`;
+  return `${sectionTitle('CERTIFICATIONS')}
+    ${bulletsHtml(certs.map((cert) => cert.org ? `${cert.org}: ${cert.items}` : cert.items))}`;
 }
 
 function pageTwo(data, layout) {
@@ -100,7 +112,7 @@ function pageTwo(data, layout) {
   return `<div class="resume-page" data-page="2"${layoutStyle(layout, 2)}><div class="page-inner">
     ${sectionTitle('PROJECTS', 'section-title-first')}
     ${projects.map((project) => `${projectTitleHtml(project)}${bulletsHtml(project.bullets)}`).join('')}
-    ${sectionTitle('TECHNICAL SKILLS')}
+    ${sectionTitle('SKILLS')}
     ${skillsHtml(data.skills || [])}
     ${sectionTitle('EDUCATION')}
     ${educationHtml(data.education)}
@@ -109,26 +121,26 @@ function pageTwo(data, layout) {
 }
 
 /**
- * One Letter page: compact header (name sits higher), then Summary,
- * Experience, Projects, Skills, Education. For grad / intern roles Education
- * moves up under the summary, because those postings screen on enrollment.
+ * One Letter page: compact header (name sits higher), then Summary, Skills,
+ * Experience, Projects, Education, so the job's tools are seen right under
+ * the summary. For grad / intern roles Education moves up under the summary,
+ * because those postings screen on enrollment.
  */
 function onePage(data, layout) {
   const roles = data.experience || [];
   const projects = data.projects || [];
-  const education = `${sectionTitle('EDUCATION')}${educationHtml(data.education, { compact: true })}`;
+  const education = `${sectionTitle('EDUCATION')}${educationHtml(data.education)}`;
   return `<div class="resume-page one-page" data-page="1"${layoutStyle(layout, 1)}><div class="page-inner">
     <div class="resume-name">${escapeHtml(data.profile?.name || '')}</div>
     ${contactHtml(data.profile)}
-    ${sectionTitle('PROFESSIONAL SUMMARY')}
-    <p class="resume-summary">${markdownToHtml(data.summary || '')}</p>
+    ${summaryHtml(data)}
     ${data.format?.grad ? education : ''}
-    ${sectionTitle('WORK EXPERIENCE')}
+    ${sectionTitle('SKILLS')}
+    ${skillsHtml(data.skills || [])}
+    ${sectionTitle('PROFESSIONAL EXPERIENCE')}
     ${roles.map((role) => `${jobTitleHtml(role)}${bulletsHtml(role.bullets)}`).join('')}
     ${projects.length ? sectionTitle('PROJECTS') : ''}
     ${projects.map((project) => `${projectTitleHtml(project)}${bulletsHtml(project.bullets)}`).join('')}
-    ${sectionTitle('TECHNICAL SKILLS')}
-    ${skillsHtml(data.skills || [])}
     ${data.format?.grad ? '' : education}
     ${certificationsHtml(data.certifications || [])}
   </div></div>`;

@@ -1,7 +1,7 @@
 import { renderResume } from './render.js';
 import { defaultProjects, normalizePlan, shrinkSummary } from './tailor.js';
 
-// The browser preview is a few points tighter than Word's Calibri layout.
+// The browser preview is a few points tighter than Word's layout.
 // Keep enough room that a plan which looks full in Chrome cannot spill onto a
 // third page when the same plan is exported to DOCX.
 export const SAFETY_PX = 48;

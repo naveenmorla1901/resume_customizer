@@ -67,6 +67,14 @@ export function parseInlineMarkdown(value = '') {
   return out;
 }
 
+/**
+ * Items are joined with commas, except in a group whose items carry their own
+ * commas ("Azure (Functions, Azure ML, CI/CD)"), which uses semicolons.
+ */
+export function skillSeparator(group = {}) {
+  return (group.items || []).some((item) => /,/.test(item)) ? '; ' : ', ';
+}
+
 export function markdownToHtml(value = '') {
   return parseInlineMarkdown(value)
     .map((seg) => {

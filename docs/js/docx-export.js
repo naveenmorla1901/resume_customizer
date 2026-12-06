@@ -1,31 +1,34 @@
 /**
  * DOCX export for Resume Studio.
  *
- * Recreates the master resume's Word layout:
- *   US Letter, 0.486" top/bottom, 0.6" left/right, Calibri,
- *   20pt name, 11pt section headings with a 0.75pt navy rule,
- *   10pt job/project titles, 9.5pt body, right tab at the 7.3" text edge.
+ * Plain one-column Word layout, matching the preview:
+ *   US Letter, 0.5" margins (one page: 0.39" top/bottom), Times New Roman,
+ *   all black, 16pt bold name, 10pt bold upper-case headings with no rule,
+ *   10pt body with no bold inside sentences, links that look like text,
+ *   right tab at the 7.5" text edge.
  *
  * The function takes the `docx` namespace as an argument so the same
  * code runs in the browser (window.docx) and in Node tests.
  */
-import { educationList, parseInlineMarkdown } from './util.js';
+import { educationList, parseInlineMarkdown, skillSeparator } from './util.js';
 
-const NAVY = '1F3864';
-const BODY = '1A1A1A';
-const GRAY = '555555';
-const FONT = 'Calibri';
+const BODY = '000000';
+const FONT = 'Times New Roman';
+const SIZE = 20; // 10pt body, headings, and titles
+// Letter width (12240 twips) minus the 720-twip left and right margins.
+const RIGHT_TAB = 10800;
 const BULLET_REF = 'resume-bullets';
 
 function runsFromMarked(TextRun, text, opts = {}) {
-  const size = opts.size ?? 19;
+  const size = opts.size ?? SIZE;
   const color = opts.color ?? BODY;
   const boldAll = opts.bold ?? false;
   const italicAll = opts.italic ?? false;
   const underlineAll = opts.underline ?? false;
-  return parseInlineMarkdown(text).map((seg) => new TextRun({
+  // Body text has no bold inside sentences ("**FastAPI** endpoints").
+  return parseInlineMarkdown(String(text || '').replace(/\*\*/g, '')).map((seg) => new TextRun({
     text: seg.text,
-    bold: boldAll || seg.bold,
+    bold: boldAll,
     italics: italicAll || seg.italic,
     underline: underlineAll ? {} : undefined,
     size,
@@ -35,29 +38,21 @@ function runsFromMarked(TextRun, text, opts = {}) {
 }
 
 function sectionHeading(docx, text, opts = {}) {
-  const { Paragraph, TextRun, BorderStyle } = docx;
+  const { Paragraph, TextRun } = docx;
   const extra = opts.extra || 0;
   return new Paragraph({
     pageBreakBefore: opts.pageBreakBefore ?? false,
     keepNext: true,
     spacing: {
-      before: opts.pageBreakBefore ? 0 : 130 + extra,
-      after: 44 + extra,
-    },
-    border: {
-      bottom: {
-        color: NAVY,
-        space: 2,
-        style: BorderStyle.SINGLE,
-        size: 6,
-      },
+      before: opts.pageBreakBefore ? 0 : 120 + extra,
+      after: 20 + extra,
     },
     children: [
       new TextRun({
-        text,
+        text: text.toUpperCase(),
         bold: true,
-        size: 22,
-        color: NAVY,
+        size: SIZE,
+        color: BODY,
         font: FONT,
       }),
     ],
@@ -69,63 +64,49 @@ function bulletParagraph(docx, text, opts = {}) {
   const extra = opts.extra || 0;
   return new Paragraph({
     numbering: { reference: BULLET_REF, level: 0 },
-    alignment: 'both',
-    spacing: { before: 10 + extra, after: 10 + extra },
-    children: runsFromMarked(TextRun, text, { size: 19 }),
+    spacing: { before: 6 + extra, after: 6 + extra },
+    children: runsFromMarked(TextRun, text),
   });
 }
 
 function titleWithDate(docx, leftRuns, dates, opts = {}) {
   const { Paragraph, TextRun, Tab } = docx;
-  const size = opts.size ?? 20;
   const extra = opts.extra || 0;
   return new Paragraph({
     keepNext: true,
-    // Letter width (12240 twips) minus the 864-twip left and right margins.
     // A literal tab character in a TextRun is not the same as a Word tab;
     // use the Tab component so the date lands on the right margin in Word,
     // Gmail previews, and Google Docs instead of sitting next to the title.
-    tabStops: [{ type: 'right', position: 10512 }],
-    spacing: { before: (opts.before ?? 108) + extra, after: (opts.after ?? 12) + extra },
+    tabStops: [{ type: 'right', position: RIGHT_TAB }],
+    spacing: { before: (opts.before ?? 100) + extra, after: (opts.after ?? 10) + extra },
     children: [
       ...leftRuns,
       new TextRun({ children: [new Tab()], font: FONT }),
-      new TextRun({ text: dates, bold: true, size, font: FONT, color: BODY }),
+      new TextRun({ text: dates, size: SIZE, font: FONT, color: BODY }),
     ],
   });
 }
 
 function contactLine(docx, profile) {
   const { Paragraph, TextRun, ExternalHyperlink } = docx;
-  const sep = '  •  ';
+  const sep = '  |  ';
   const children = [];
-  const add = (text, opts = {}) => children.push(new TextRun({
-    text,
-    size: 19,
-    font: FONT,
-    color: opts.color ?? BODY,
-    underline: opts.underline ? {} : undefined,
-  }));
-  add('• ');
-  add(profile.phone);
-  add(sep);
-  add(profile.email);
+  const add = (text) => children.push(new TextRun({ text, size: SIZE, font: FONT, color: BODY }));
+  const parts = [profile.phone, profile.email].filter(Boolean);
+  parts.forEach((part, index) => {
+    if (index) add(sep);
+    add(part);
+  });
   for (const link of profile.links || []) {
-    add(sep);
-    children.push(new ExternalHyperlink({
-      link: link.url,
-      children: [new TextRun({
-        text: link.label,
-        size: 19,
-        font: FONT,
-        color: NAVY,
-        underline: {},
-      })],
-    }));
+    if (!link.label) continue;
+    if (children.length) add(sep);
+    // Still a link, but it looks like the rest of the line.
+    const run = new TextRun({ text: link.label, size: SIZE, font: FONT, color: BODY });
+    children.push(link.url ? new ExternalHyperlink({ link: link.url, children: [run] }) : run);
   }
   return new Paragraph({
     alignment: 'center',
-    spacing: { after: 28 },
+    spacing: { after: 60 },
     children,
   });
 }
@@ -133,13 +114,11 @@ function contactLine(docx, profile) {
 function skillsParagraph(docx, group, opts = {}) {
   const { Paragraph, TextRun } = docx;
   const extra = opts.extra || 0;
-  const separator = group.label.toLowerCase() === 'cloud' ? ' • ' : ', ';
   return new Paragraph({
-    alignment: 'both',
-    spacing: { before: 22 + extra, after: 22 + extra },
+    spacing: { before: 10 + extra, after: 10 + extra },
     children: [
-      new TextRun({ text: `${group.label}: `, bold: true, size: 19, font: FONT, color: BODY }),
-      new TextRun({ text: (group.items || []).join(separator), size: 19, font: FONT, color: BODY }),
+      new TextRun({ text: `${group.label}: `, bold: true, size: SIZE, font: FONT, color: BODY }),
+      new TextRun({ text: (group.items || []).join(skillSeparator(group)), size: SIZE, font: FONT, color: BODY }),
     ],
   });
 }
@@ -147,7 +126,7 @@ function skillsParagraph(docx, group, opts = {}) {
 function fillTwips(layout, page, paragraphCount) {
   const extraPt = Number(layout?.[page]?.extraPt) || 0;
   if (!extraPt || !paragraphCount) return 0;
-  // Word's Calibri metrics are taller than the preview. Use only a small,
+  // Word's line metrics can be taller than the preview. Use only a small,
   // capped share of the measured fill so Word never gains a third page.
   const totalPt = Math.min(12, extraPt * 0.25);
   return Math.max(0, Math.round((totalPt / paragraphCount) * 20));
@@ -166,7 +145,7 @@ function buildNumbering(docx) {
             text: '•',
             alignment: 'left',
             style: {
-              paragraph: { indent: { left: 360, hanging: 220 } },
+              paragraph: { indent: { left: 340, hanging: 260 } },
             },
           },
         ],
@@ -203,81 +182,73 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
   const pushEducation = (extra) => {
     children.push(sectionHeading(docx, 'EDUCATION', { extra }));
     for (const edu of schools) {
-      if (onePage) {
-        // One line per degree: "SCHOOL, Degree <tab> dates".
-        children.push(titleWithDate(
-          docx,
-          [
-            new TextRun({ text: edu.school || '', bold: true, size: 20, font: FONT, color: BODY }),
-            ...(edu.degree ? [new TextRun({ text: `, ${edu.degree}`, italics: true, size: 19, font: FONT, color: BODY })] : []),
-          ],
-          edu.dates || '',
-          { before: 50, after: 0, extra },
-        ));
-        continue;
-      }
-      children.push(titleWithDate(
-        docx,
-        [new TextRun({ text: edu.school || '', bold: true, size: 20, font: FONT, color: BODY })],
-        edu.dates || '',
-        { before: 90, after: 8, extra },
-      ));
-      if (edu.degree) {
-        children.push(new Paragraph({
-          spacing: { after: 8 + extra },
-          children: [new TextRun({ text: edu.degree, italics: true, size: 19, font: FONT, color: BODY })],
-        }));
-      }
+      // One line per degree: "**Degree**, School <tab> dates".
+      const left = edu.degree
+        ? [
+          new TextRun({ text: edu.degree, bold: true, size: SIZE, font: FONT, color: BODY }),
+          new TextRun({ text: `, ${edu.school || ''}`, size: SIZE, font: FONT, color: BODY }),
+        ]
+        : [new TextRun({ text: edu.school || '', bold: true, size: SIZE, font: FONT, color: BODY })];
+      children.push(titleWithDate(docx, left, edu.dates || '', { before: onePage ? 50 : 70, after: 0, extra }));
       if (edu.coursework) {
         children.push(new Paragraph({
-          alignment: 'both',
-          spacing: { after: 8 + extra },
-          children: [
-            new TextRun({ text: 'Coursework: ', bold: true, size: 18, font: FONT, color: BODY }),
-            new TextRun({ text: edu.coursework, size: 18, font: FONT, color: GRAY }),
-          ],
+          spacing: { before: 8 + extra, after: 8 + extra },
+          children: [new TextRun({ text: `Coursework: ${edu.coursework}`, size: SIZE, font: FONT, color: BODY })],
         }));
       }
+    }
+  };
+
+  const pushSkills = (extra) => {
+    children.push(sectionHeading(docx, 'SKILLS', { extra }));
+    for (const group of data.skills || []) {
+      children.push(skillsParagraph(docx, group, { extra }));
     }
   };
 
   // Name + contact
   children.push(new Paragraph({
     alignment: AlignmentType.CENTER,
-    spacing: { after: onePage ? 12 : 28 },
+    spacing: { after: 40 },
     children: [new TextRun({
       text: profile.name,
       bold: true,
-      size: onePage ? 36 : 40,
-      color: NAVY,
+      size: 32,
+      color: BODY,
       font: FONT,
     })],
   }));
   children.push(contactLine(docx, profile));
 
-  // Summary
-  children.push(sectionHeading(docx, 'PROFESSIONAL SUMMARY', { extra: oneExtra }));
+  // Summary, under the job title as a bold line when there is one.
+  if (data.targetTitle) {
+    children.push(new Paragraph({
+      keepNext: true,
+      spacing: { before: 60 + oneExtra, after: 0 },
+      children: [new TextRun({ text: data.targetTitle, bold: true, size: SIZE, font: FONT, color: BODY })],
+    }));
+  } else {
+    children.push(sectionHeading(docx, 'PROFESSIONAL SUMMARY', { extra: oneExtra }));
+  }
   children.push(new Paragraph({
     alignment: 'both',
-    spacing: { before: 55 + oneExtra, after: 35 + oneExtra },
-    children: runsFromMarked(TextRun, data.summary || '', { size: 19 }),
+    spacing: { before: 10 + oneExtra, after: 20 + oneExtra },
+    children: runsFromMarked(TextRun, data.summary || ''),
   }));
   if (onePage && grad) pushEducation(oneExtra);
+  // One page: Skills right under the summary. Two pages keep them on page 2,
+  // so page 1 keeps its experience bullets.
+  if (onePage) pushSkills(oneExtra);
 
-  // Experience
-  children.push(sectionHeading(docx, 'WORK EXPERIENCE', { extra: oneExtra }));
+  // Experience: "**Title**, Company <tab> dates"
+  children.push(sectionHeading(docx, 'PROFESSIONAL EXPERIENCE', { extra: oneExtra }));
   for (const role of data.experience || []) {
     const masterRole = (master.experience || []).find((r) => r.id === role.id) || role;
     children.push(titleWithDate(
       docx,
       [
-        new TextRun({
-          text: `${role.title || masterRole.title}, ${masterRole.company}`,
-          bold: true,
-          size: 20,
-          font: FONT,
-          color: BODY,
-        }),
+        new TextRun({ text: role.title || masterRole.title, bold: true, size: SIZE, font: FONT, color: BODY }),
+        new TextRun({ text: `, ${masterRole.company}`, size: SIZE, font: FONT, color: BODY }),
       ],
       masterRole.dates,
       { extra: oneExtra },
@@ -287,72 +258,21 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     }
   }
 
-  // Projects (page 2)
+  // Projects (page 2): "**Name** | tech", the name still linking to the repo.
   if ((data.projects || []).length || !onePage) {
     children.push(sectionHeading(docx, 'PROJECTS', { pageBreakBefore: !onePage, extra: twoExtra }));
   }
   for (const project of data.projects || []) {
     const masterProject = (master.projects || []).find((p) => p.id === project.id) || project;
     const link = String(masterProject.link || masterProject.url || '').trim();
-    const linkLabel = masterProject.linkLabel || (/github\.com/i.test(link) ? 'GitHub' : 'Live');
-    const titleRuns = [];
-    if (link) {
-      titleRuns.push(new ExternalHyperlink({
-        link,
-        children: [new TextRun({
-          text: masterProject.name,
-          bold: true,
-          underline: {},
-          size: 20,
-          color: NAVY,
-          font: FONT,
-        })],
-      }));
-    } else {
-      titleRuns.push(new TextRun({
-        text: masterProject.name,
-        bold: true,
-        underline: {},
-        size: 20,
-        color: NAVY,
-        font: FONT,
-      }));
-    }
+    const name = new TextRun({ text: masterProject.name, bold: true, size: SIZE, font: FONT, color: BODY });
+    const titleRuns = [link ? new ExternalHyperlink({ link, children: [name] }) : name];
     if (masterProject.tech) {
-      titleRuns.push(new TextRun({
-        text: ` | ${masterProject.tech}`,
-        italics: true,
-        size: 18,
-        font: FONT,
-        color: BODY,
-      }));
-    }
-    if (link) {
-      titleRuns.push(
-        new TextRun({ text: ' | ', size: 18, font: FONT, color: BODY }),
-        new ExternalHyperlink({
-          link,
-          children: [new TextRun({
-            text: linkLabel,
-            size: 18,
-            font: FONT,
-            color: NAVY,
-            underline: {},
-          })],
-        }),
-      );
-    } else if (masterProject.private) {
-      titleRuns.push(new TextRun({
-        text: ' | Private project',
-        italics: true,
-        size: 18,
-        font: FONT,
-        color: GRAY,
-      }));
+      titleRuns.push(new TextRun({ text: ` | ${masterProject.tech}`, size: SIZE, font: FONT, color: BODY }));
     }
     children.push(new Paragraph({
       keepNext: true,
-      spacing: { before: (onePage ? 70 : 88) + twoExtra, after: 12 + twoExtra },
+      spacing: { before: (onePage ? 70 : 88) + twoExtra, after: 10 + twoExtra },
       children: titleRuns,
     }));
     for (const bullet of project.bullets || []) {
@@ -360,20 +280,16 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     }
   }
 
-  // Skills
-  children.push(sectionHeading(docx, 'TECHNICAL SKILLS', { extra: twoExtra }));
-  for (const group of data.skills || []) {
-    children.push(skillsParagraph(docx, group, { extra: twoExtra }));
-  }
+  if (!onePage) pushSkills(twoExtra);
 
   // Education (grad roles on one page show it under the summary instead)
   if (!(onePage && grad)) pushEducation(twoExtra);
 
   // Certifications
   if (certs.length) {
-    children.push(sectionHeading(docx, 'ACCOMPLISHMENTS / CERTIFICATIONS', { extra: twoExtra }));
+    children.push(sectionHeading(docx, 'CERTIFICATIONS', { extra: twoExtra }));
     for (const cert of certs) {
-      const text = cert.org ? `**${cert.org}:** ${cert.items}` : cert.items;
+      const text = cert.org ? `${cert.org}: ${cert.items}` : cert.items;
       children.push(bulletParagraph(docx, text, { extra: twoExtra }));
     }
   }
@@ -398,10 +314,10 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
         properties: {
           page: {
             size: { width: 12240, height: 15840 },
-            // One page: 0.31" top / 0.33" bottom, so the name sits higher.
+            // One page: 0.39" top / bottom, so the name sits higher.
             margin: onePage
-              ? { top: 440, right: 864, bottom: 480, left: 864 }
-              : { top: 700, right: 864, bottom: 700, left: 864 },
+              ? { top: 560, right: 720, bottom: 560, left: 720 }
+              : { top: 720, right: 720, bottom: 720, left: 720 },
           },
         },
         children,
