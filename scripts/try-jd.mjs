@@ -21,6 +21,7 @@ const load = (name) => import(pathToFileURL(join(root, 'docs/js', name)).href);
 const { buildLocalPlan, mirrorJobTitle, leadLatestRoleWithJd, addJdKeywords, scrubRecruiterNoise } = await load('tailor.js');
 const { decideLayout, applyFormat, ONE_PAGE_JD_LEAD } = await load('layout-mode.js');
 const { buildAtsReport, analyzeJd } = await load('ats.js');
+const { polishPlan } = await load('polish.js');
 
 const [file, title = '', company = ''] = process.argv.slice(2);
 if (!file) {
@@ -40,12 +41,20 @@ plan = mirrorJobTitle(plan, master, jd);
 plan = leadLatestRoleWithJd(plan, master, jd, format.pages === 1 ? { limit: ONE_PAGE_JD_LEAD } : {});
 plan = addJdKeywords(plan, master, jd);
 plan = applyFormat(plan, master, jd, format, report, { company });
-plan = scrubRecruiterNoise(plan);
+plan = polishPlan(scrubRecruiterNoise(plan), master);
 
 const latest = plan.experience[0] || { bullets: [] };
 console.log(`Title: "${analyzeJd(jd).title}" | ${format.pages} page(s) | ATS score ${report.score ?? ''}`);
 console.log(`\nSUMMARY\n${plan.summary.replace(/\*\*/g, '')}`);
 console.log(`\nLATEST ROLE (first ${latest.jdLead || 0} written from the job)`);
-for (const bullet of latest.bullets.slice(0, (latest.jdLead || 0) + 2)) console.log(`  - ${bullet.replace(/\*\*/g, '')}`);
+for (const bullet of latest.bullets) console.log(`  - ${bullet.replace(/\*\*/g, '')}`);
+for (const role of plan.experience.slice(1)) {
+  console.log(`\n${role.id.toUpperCase()}`);
+  for (const bullet of role.bullets) console.log(`  - ${bullet.replace(/\*\*/g, '')}`);
+}
+for (const project of plan.projects || []) {
+  console.log(`\nPROJECT ${project.id}`);
+  for (const bullet of project.bullets) console.log(`  - ${bullet.replace(/\*\*/g, '')}`);
+}
 console.log(`\nADDED TO SKILLS: ${(plan.addedKeywords || []).join(', ') || '(none)'}`);
 console.log(`\nNOTES\n${(plan.notes || []).map((note) => `  - ${note}`).join('\n')}`);

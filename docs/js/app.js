@@ -16,6 +16,7 @@ import { importResumeFile } from './docx-import.js';
 import { emphasizePlan } from './emphasis.js';
 import { SAFETY_PX, basePlan, fitPlan } from './fit.js';
 import { ONE_PAGE_JD_LEAD, applyFormat, decideLayout } from './layout-mode.js';
+import { polishPlan } from './polish.js';
 import {
   applyResumeFill,
   getPlainText,
@@ -938,7 +939,7 @@ async function tailorResume() {
       nextPlan = addJdKeywords(nextPlan, state.master, jd);
     }
     nextPlan = applyFormat(nextPlan, state.master, jd, format, baseReport, { company: state.settings.targetCompany || '' });
-    nextPlan = scrubRecruiterNoise(nextPlan);
+    nextPlan = polishPlan(scrubRecruiterNoise(nextPlan), state.master);
 
     updateLoading(format.pages === 1 ? 'Fitting the resume to one Letter page…' : 'Fitting the resume to two Letter pages…');
     await nextFrame();

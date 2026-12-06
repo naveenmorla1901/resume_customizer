@@ -108,9 +108,68 @@ const REQUIREMENT_PREFIX_RE = /^(?:(?:minimum\s+(?:of\s+)?)?\d+\s*\+?\s*(?:\(?\w
 // JAX" (a menu of tools), and "Engineer with LLMs: prompts, …" (a label).
 const CHOICE_RE = /^[a-z-]+\s+or\s+[a-z-]+\b|\bsuch\s+as\b[^.]*\bor\b|\S:\s/i;
 
+// Job-ad voice a recruiter recognises as copied from the posting: "not just
+// scripts & one-off experiments", "with mentorship from experienced
+// engineers", "new …, as well as optimizing existing …".
+const JOB_AD_RE = /\bnot\s+(?:just|only|merely)\b|\bas\s+well\s+as\b|\bmentorship\b|\b(?:under|with)\s+(?:the\s+)?(?:guidance|supervision)\b|\bexperienced\s+(?:engineers?|scientists?|team)|&|\bone-off\b|\bwhen\s+needed\b|\bfrom\s+day\s+one\b|\bworld-class\b|\bcutting-edge\b|\bstate-of-the-art\b/i;
+
 function usableLine(line) {
   return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
-    && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line) && !CHOICE_RE.test(line);
+    && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line) && !CHOICE_RE.test(line) && !JOB_AD_RE.test(line);
+}
+
+// Words any data or ML bullet may use without the resume backing them.
+const COMMON_WORDS = new Set(`about across after along analysis analyses analytics applied approach architect architected
+assessed automated based behind between build building built business capabilities capability clear collaborated
+complex continuous critical cross define defined deliver delivered deploy deployed deployment design designed develop
+developed different drive driven during efficient effective end-to-end engineered engineering ensure ensured evaluate
+evaluated existing experiment experiments feature features functional improve improved including insights integrate
+integrated internal large maintain maintained measure measurable metrics model models monitor monitored multiple operated
+optimize optimized optimizing other owned partnered partners performance pipelines platform platforms practices process
+processes product production quality real-world reliable requirements results scalable service services shipped solution
+solutions stakeholders standards support supported system systems teams technical their these through tools tracked
+training used using various where which within workflows world`.split(/\s+/));
+
+function stem(word) {
+  return word.replace(/(?:ations?|ing|ed|es|s)$/, '');
+}
+
+function evidenceSet(text) {
+  const words = contentWords(text);
+  return new Set([...words, ...words.map(stem)]);
+}
+
+function contentWords(text) {
+  return String(text).toLowerCase().replace(/\*\*/g, '').match(/[a-z][a-z-]{4,}/g) || [];
+}
+
+/**
+ * A job-led bullet is written into the candidate's real latest role, so it may
+ * only claim work the resume already shows somewhere. "Analyzed rare,
+ * high-consequence safety events" or "geospatial algorithms" on a law-firm
+ * role is a claim an interviewer would take apart: more than one subject word
+ * the master never uses means the line describes the job, not the candidate.
+ */
+function backedByResume(bullet, evidenceWords) {
+  if (!evidenceWords) return true;
+  const unknown = new Set(contentWords(bullet).filter((word) => (
+    !COMMON_WORDS.has(word) && !evidenceWords.has(word) && !evidenceWords.has(stem(word))
+  )));
+  return unknown.size <= 1;
+}
+
+const CLOUD_RE = /\b(aws|amazon\s+web\s+services|azure|gcp|google\s+cloud)\b/gi;
+
+function cloudKey(name) {
+  const lower = name.toLowerCase();
+  if (lower.startsWith('amazon') || lower === 'aws') return 'aws';
+  if (lower.startsWith('google') || lower === 'gcp') return 'gcp';
+  return 'azure';
+}
+
+/** Clouds a line names, as aws / azure / gcp. */
+export function cloudsIn(text) {
+  return new Set([...String(text).replace(/\*\*/g, '').matchAll(CLOUD_RE)].map((match) => cloudKey(match[1])));
 }
 
 // Swap the opening verb so a bullet does not read as the JD's sentence.
@@ -125,57 +184,6 @@ const VERB_SYNONYMS = {
   utilized: 'Used', automated: 'Streamlined', conducted: 'Ran',
   performed: 'Executed', researched: 'Investigated', translated: 'Converted', owned: 'Led',
 };
-
-/**
- * Real scale phrases from the latest role ("50,000+ active cases", "15+
- * leadership stakeholders"). Percentages are outcomes of one specific bullet,
- * so they are never moved onto another bullet.
- */
-export function scalePhrases(bullets = []) {
-  const text = bullets.join(' ').replace(/\*\*/g, '');
-  const seen = new Set();
-  const phrases = [];
-  for (const match of text.matchAll(/(\d[\d,]*\+?)\s+((?:[A-Za-z-]+\s+){0,3}[A-Za-z-]+)/g)) {
-    const number = match[1];
-    if (seen.has(number)) continue;
-    const words = match[2].split(/\s+/);
-    const end = words.map((word) => /(?:s|KPIs)$/.test(word) && !/^(?:across|across|years?|is|was|has)$/i.test(word)).lastIndexOf(true);
-    if (end < 0) continue;
-    const stop = words.slice(0, end + 1).findIndex((word) => /^(?:across|for|to|and|with|by|in|of|from)$/i.test(word));
-    const kept = words.slice(0, stop >= 0 ? stop : end + 1);
-    if (!kept.length || !/(?:s|KPIs)$/.test(kept[kept.length - 1])) continue;
-    seen.add(number);
-    phrases.push(`${number} ${kept.join(' ')}`);
-  }
-  return phrases;
-}
-
-const PEOPLE_SCALE_RE = /\b(?:stakeholders?|leaders?|users?|clients?|customers?|teams?|members?)\b/i;
-const PEOPLE_WORK_RE = /\b(?:partner\w*|collaborat\w*|stakeholders?|roadmap|present\w*|communicat\w*|align\w*|requirements|strategy|leadership)\b/i;
-const DATA_WORK_RE = /\b(?:data|models?|pipelines?|workflows?|systems?|llms?|analytics|automat\w*|deploy\w*|forecast\w*|dashboards?|platforms?|apis?|agents?|rag|monitor\w*|insights?)\b/i;
-const NO_SCALE_RE = /\b(?:mentor\w*|coach\w*|hir\w*|recruit\w*|interview\w*|onboard\w*)\b/i;
-
-/**
- * Attach each real scale phrase to the bullet it fits: stakeholder counts to
- * collaboration work, case or data counts to data and model work. A phrase is
- * used at most once; people-management bullets never get one.
- */
-function attachScales(bullets, scales) {
-  const unused = [...scales];
-  return bullets.map((bullet) => {
-    if (/\d/.test(bullet) || NO_SCALE_RE.test(bullet)) return bullet;
-    const wantsPeople = PEOPLE_WORK_RE.test(bullet);
-    const wantsData = DATA_WORK_RE.test(bullet);
-    const index = unused.findIndex((phrase) => (
-      PEOPLE_SCALE_RE.test(phrase) ? wantsPeople : wantsData && !wantsPeople
-    ));
-    if (index < 0) return bullet;
-    const phrase = unused[index];
-    if (bullet.length + phrase.length > 225) return bullet;
-    unused.splice(index, 1);
-    return `${bullet}${PEOPLE_SCALE_RE.test(phrase) ? ', supporting ' : ', across '}${phrase}`;
-  });
-}
 
 function paraphraseVerb(bullet) {
   const first = bullet.split(/\s+/)[0] || '';
@@ -280,7 +288,6 @@ const SKILL_TEMPLATES = {
   'DevOps & MLOps': (list) => `Automated build, test, deployment, and monitoring of ML services with ${list}`,
   'BI & Visualization': (list) => `Built stakeholder dashboards and self-service reports in ${list}`,
   'Statistics': (list) => `Applied ${list} to measure impact and guide product and business decisions`,
-  'Data & Analytics': (list) => `Delivered ${list} work for analytics and reporting stakeholders`,
   'Practices': (list) => `Delivered models and data products in ${list} sprints with cross-functional teams`,
 };
 
@@ -320,13 +327,144 @@ export function skillBullets(keywords = [], { limit = 2, perBullet = 3 } = {}) {
   };
 }
 
+// Which real bullets each kind of skill fits: model work for ML, deployment
+// work for cloud, dashboards for BI. A skill is only woven into a bullet
+// whose work it could plausibly have been part of.
+const WEAVE_FIT = {
+  'Languages': /\b(?:api|apis|pipelines?|services?|models?|automat\w*|code|endpoints?|fastapi)\b/i,
+  'LLM & GenAI': /\b(?:llms?|genai|rag|agents?|prompt\w*|sentiment|nlp|language|ai)\b/i,
+  'ML & AI': /\b(?:models?|forecast\w*|predict\w*|machine\s+learning|ml|training|sentiment|classif\w*|deep\s+learning)\b/i,
+  'Frameworks & Libraries': /\b(?:models?|forecast\w*|predict\w*|training|preprocessing|feature)\b/i,
+  'Databases': /\b(?:sql|data(?:base)?s?|queries|schemas?|pipelines?|etl|warehouse)\b/i,
+  'Cloud': /\b(?:deploy\w*|azure|aws|gcp|cloud|functions|pipelines?|production|serverless)\b/i,
+  'DevOps & MLOps': /\b(?:deploy\w*|ci\/cd|release|mlops|containers?|docker|kubernetes|monitor\w*|production)\b/i,
+  'BI & Visualization': /\b(?:dashboards?|reports?|reporting|kpis?|visuali\w*|power\s+bi|tableau)\b/i,
+  'Statistics': /\b(?:forecast\w*|statistic\w*|a\/b|experiment\w*|hypothes\w*|models?)\b/i,
+  // 'Data & Analytics' (Big Data, Data Science) names a whole field, not
+  // something a bullet was built with; the summary names those.
+};
+
+// "using **Azure Functions** and Python" — a tool list a new tool can join.
+const TOOL_ITEM = String.raw`(?:\*\*)?[A-Z][A-Za-z0-9.+#/-]*(?:\s[A-Z][A-Za-z0-9.+#/-]*){0,3}(?:\*\*)?`;
+const TOOL_LIST_RE = new RegExp(String.raw`\b(using|with|leveraging|via)\s+(${TOOL_ITEM}(?:(?:,\s+|,?\s+and\s+)${TOOL_ITEM})*)(?=[,.;]|\s+[a-z]|$)`);
+const MAX_WOVEN_LENGTH = 290;
+
+function plainLength(text) {
+  return String(text).replace(/\*\*/g, '').length;
+}
+
+// Methods and concepts (Segmentation, MLOps, Deep Learning, RAG) are not
+// woven: "forecasting models with Segmentation" or "sentiment analysis with
+// MLOps" says something the work never was. The summary and Skills name them;
+// only tools join a real bullet.
+const METHOD_CATEGORIES = new Set(['ML & AI', 'Statistics']);
+const CONCEPT_RE = /^(?:rag|embeddings?|llms?|genai|generative\s+ai|prompt\s+engineering|fine[\s-]tuning.*|agentic.*|multi[\s-]agent.*|llm\s+agents?|vector\s+search|transformers?|foundation\s+models?)$/i;
+// The bullet's first bold phrase when plain words follow it:
+// "**forecasting models** to predict" -> "**forecasting models** with X to predict".
+const FIRST_BOLD_RE = /\*\*[^*]+\*\*(?=\s+[a-z])/;
+
+/** The bullet's bold subject, when it is the kind of work `fit` describes. */
+function fittingSubject(bullet, fit) {
+  const subject = FIRST_BOLD_RE.exec(bullet);
+  return subject && fit.test(subject[0].replace(/\*\*/g, '')) ? subject : null;
+}
+
+/**
+ * Add tool `names` to the bullet: they join its own tool list, otherwise
+ * follow its subject when the subject is that kind of work
+ * ("**forecasting models** with PyTorch"); else the bullet ends with them.
+ */
+function weaveInto(bullet, names, { fit = /$^/ } = {}) {
+  const bold = names.map((name) => `**${name}**`);
+  const list = TOOL_LIST_RE.exec(bullet);
+  if (list) {
+    const items = list[2].split(/,\s+(?:and\s+)?|,?\s+and\s+/).filter(Boolean);
+    const rebuilt = `${list[1]} ${joinList([...items, ...bold])}`;
+    return bullet.slice(0, list.index) + rebuilt + bullet.slice(list.index + list[0].length);
+  }
+  const subject = fittingSubject(bullet, fit);
+  if (subject) {
+    const end = subject.index + subject[0].length;
+    return `${bullet.slice(0, end)} with ${joinList(bold)}${bullet.slice(end)}`;
+  }
+  return `${bullet.replace(/[.\s]+$/, '')}, using ${joinList(bold)}.`;
+}
+
+/** A method or concept (Deep Learning, Segmentation, RAG), not a tool. */
+export function isMethodTerm(keyword = {}) {
+  return METHOD_CATEGORIES.has(keyword.category) || CONCEPT_RE.test(keyword.name || '');
+}
+
+/**
+ * Name the job's missing tools inside the latest role's real bullets
+ * ("…using **Azure Functions**, Python, and **C++**") instead of a generic
+ * bullet of their own ("Applied Deep Learning to build … models"), which a
+ * recruiter reads as filler: it does not say what, for whom, or what changed.
+ *
+ * @param {string[]} bullets the role's bullets, in order
+ * @param {{name: string, category: string}[]} keywords most important first
+ * @returns {{bullets: string[], woven: number[], used: string[], rest: {name: string, category: string}[]}}
+ *   `woven` holds the indexes of the changed bullets; `rest` the keywords no
+ *   bullet could take.
+ */
+export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet = 3 } = {}) {
+  const groups = new Map();
+  for (const keyword of keywords) {
+    // Agile and Scrum are ways of working, not tools a bullet was built with.
+    if (PRACTICE_NAMES.test(keyword.name) || !WEAVE_FIT[keyword.category]) continue;
+    if (isMethodTerm(keyword)) continue;
+    if (!groups.has(keyword.category)) groups.set(keyword.category, []);
+    const list = groups.get(keyword.category);
+    if (list.length < perBullet) list.push(keyword);
+  }
+  // A role that names its cloud (Lisinski: Azure) never gains another one:
+  // "Power BI and AWS" on an Azure role is a claim the other bullets contradict.
+  if (cloudsIn(bullets.join(' ')).size) groups.delete('Cloud');
+  const out = [...bullets];
+  const woven = [];
+  const used = [];
+  const placed = new Set();
+  for (const [category, group] of [...groups.entries()].slice(0, limit)) {
+    const names = group.map((keyword) => DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
+    const fit = WEAVE_FIT[category];
+    let best = -1;
+    let bestScore = -Infinity;
+    out.forEach((bullet, index) => {
+      if (woven.includes(index) || !fit.test(bullet.replace(/\*\*/g, ''))) return;
+      if (plainLength(weaveInto(bullet, names, { fit })) > MAX_WOVEN_LENGTH) return;
+      // Only a bullet whose subject is this kind of work, or that already
+      // lists its tools, takes the skill. Tacked onto the end of another
+      // bullet ("…across all production environments, using PyTorch") it
+      // reads as keyword stuffing, so the summary and Skills carry it instead.
+      const subject = fittingSubject(bullet, fit) ? 4 : 0;
+      const list = TOOL_LIST_RE.test(bullet) ? 3 : 0;
+      if (!subject && !list) return;
+      // Earlier bullets are read first.
+      const score = 10 - index + subject + list;
+      if (score > bestScore) {
+        best = index;
+        bestScore = score;
+      }
+    });
+    if (best < 0) continue;
+    out[best] = weaveInto(out[best], names, { fit });
+    woven.push(best);
+    used.push(...names);
+    for (const keyword of group) placed.add(keyword);
+  }
+  return { bullets: out, woven, used, rest: keywords.filter((keyword) => !placed.has(keyword)) };
+}
+
 /**
  * @param {string} jd
  * @param {{existing?: string[], limit?: number}} opts
  * @returns {string[]} up to `limit` past-tense bullets, most JD-relevant first
  */
-export function responsibilityBullets(jd = '', { existing = [], limit = 3, scales = [], evidence = '' } = {}) {
+export function responsibilityBullets(jd = '', { existing = [], limit = 3, evidence = '' } = {}) {
   const candidates = [];
+  const evidenceWords = evidence ? evidenceSet(evidence) : null;
+  // The latest role's own cloud: a Lisinski bullet never moves to AWS.
+  const roleClouds = cloudsIn(existing.join(' '));
   let inResponsibilities = false;
   String(jd || '').split(/\r?\n/).forEach((rawLine, index) => {
     const heading = rawLine.trim().replace(/[:\s]+$/, '');
@@ -355,6 +493,8 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, scale
     // otherwise it is a claim ("pricing dynamics", "live traffic
     // experiments") nothing else on the page backs up.
     if (evidence && !TERMS.some((term) => countTerm(bullet, term) > 0 && countTerm(evidence, term) > 0)) return;
+    if (!backedByResume(bullet, evidenceWords)) return;
+    if (roleClouds.size && [...cloudsIn(bullet)].some((cloud) => !roleClouds.has(cloud))) return;
     const score = hits + (inResponsibilities ? 2 : 0) - (WEAK_START_RE.test(bullet) ? 3 : 0);
     candidates.push({ bullet, score, index });
   });
@@ -365,5 +505,7 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, scale
     if ([...existing, ...picked].some((other) => overlaps(other, candidate.bullet))) continue;
     picked.push(candidate.bullet);
   }
-  return attachScales(picked.map(paraphraseVerb), scales).map((bullet) => `${bullet}.`);
+  // No scale phrase ("across 50,000+ active cases") is added: the number
+  // belongs to the real bullet it came from, not to a line written from the job.
+  return picked.map(paraphraseVerb).map((bullet) => `${bullet}.`);
 }

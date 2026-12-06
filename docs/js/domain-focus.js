@@ -221,7 +221,7 @@ export function focusSentence(analysis = {}) {
   // Only a real role title ("Data Engineer") may follow "Targeting". Without
   // one, the focus areas stand on their own instead of "Targeting this role".
   const roleTitle = ROLE_NOUN_RE.test(title) ? title : '';
-  if (!roleTitle) return practices.length ? `Core strengths include ${joinNatural(practices)}.` : '';
+  if (!roleTitle) return practices.length > 1 ? `Core strengths include ${joinNatural(practices)}.` : '';
   const evidence = practices.length
     ? `, with transferable evidence in ${joinNatural(practices)}`
     : '';

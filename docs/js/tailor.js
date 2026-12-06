@@ -2,8 +2,9 @@ import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
 import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText } from './ats.js';
 import { focusSentence, focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
-import { responsibilityBullets, scalePhrases, skillBullets } from './jd-bullets.js';
-import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, unique, withoutJuniorLevel } from './util.js';
+import { isMethodTerm, responsibilityBullets, skillBullets, weaveSkills } from './jd-bullets.js';
+import { isVanityBullet } from './polish.js';
+import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, skillSeparator, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
 
 const TERM_BY_NAME = new Map(TAXONOMY.map((t) => [t.name.toLowerCase(), t]));
@@ -352,7 +353,10 @@ function pickProjects(master, analysis) {
       + uniqueCoverage(text, keywords, baseText) * 1.25
       + focusScore(text, analysis.focusAreas);
   }).slice(0, MAX_PROJECTS).map(({ item: project }) => {
-    const bulletRank = ranked(project.bullets || [], (bullet) => (
+    // Star and fork counts never make the page (polish.js), so they never
+    // take the place of a real bullet either.
+    const bullets = (project.bullets || []).filter((bullet) => !isVanityBullet(bullet));
+    const bulletRank = ranked(bullets.length ? bullets : project.bullets || [], (bullet) => (
       textScore(bullet, keywords) + uniqueCoverage(bullet, keywords, baseText)
     )).map(({ item }) => item);
     return { id: project.id, bullets: bulletRank.slice(0, 3) };
@@ -580,7 +584,7 @@ const SHRINK_ORDER = [
   /^Track record\b/i,
   /^Most recently\b/i,
 ];
-const KEEP_SENTENCE_RE = /^(?:Currently pursuing|Hands-on experience)\b/i;
+const KEEP_SENTENCE_RE = /^(?:Currently pursuing|Hands-on experience)\b|\bplus hands-on experience with\b/i;
 
 export function shrinkSummary(summary, maxChars = 480) {
   const text = normalizeText(summary);
@@ -682,13 +686,18 @@ export function mirrorJobTitle(plan, master, jd) {
     .replace(/\bTargeting (?:this role|.+? roles), with transferable evidence in /, 'Core strengths include ')
     .replace(/\bTargeting an? [^.]{2,80}? (?:role|position)s? (?:spanning|focused on|across|in|with|that spans)\s+/i, 'Core strengths span ')
     .replace(/\s*\bTargeting (?:this role|.+? roles)\.\s*/, ' ')
+    // "Core strengths include real-time monitoring." names one thing and
+    // reads as filler; keep the sentence only when it lists two or more.
+    .replace(/\s*\bCore strengths (?:include|span) [^.]+?\.(?=\s|$)/, (match) => (/,|\band\b/.test(match) ? match : ''))
     .trim();
 
   const notes = [...(plan.notes || [])];
   if (normalizeText(latest.title).toLowerCase() !== title.toLowerCase()) {
     notes.push(`Opened the summary with the job title "${title}". Your latest role keeps its real title ("${latest.title}") so it matches employment verification.`);
   }
-  return { ...plan, summary, notes };
+  // The resume shows the job title as a bold line above the summary, the way
+  // plain one-column resumes open ("AI / ML Engineer").
+  return { ...plan, summary, notes, targetTitle: title };
 }
 
 const JD_LEAD_BULLETS = 3;
@@ -736,23 +745,36 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
     : responsibilityBullets(jd, {
       existing: entry.bullets,
       limit: limit + 2,
-      scales: scalePhrases(latest.bullets || []),
       evidence: resumeToText(master),
     })
       // A one-clause line ("Shipped models with Docker.") reads as filler to a
       // recruiter; keep only bullets with enough substance.
       .filter((bullet) => String(bullet).replace(/\*\*/g, '').length >= 60)
       .slice(0, limit);
-  // Recruiters read the first lines of the latest role. Any required tool or
-  // skill those lines still do not name gets a short bullet of its own.
+  // Recruiters read the first lines of the latest role. Required tools and
+  // skills those lines still do not name are woven into the role's real
+  // bullets, which then move up; only what no bullet can take gets a short
+  // bullet of its own.
   const shown = [...lead, ...entry.bullets.slice(0, 4)].join(' ').replace(/\*\*/g, '');
   const gaps = latestRoleGaps(jd, shown);
-  const skills = skillLimit > 0 ? skillBullets(gaps, { limit: skillLimit }) : { bullets: [], used: [] };
+  const weave = weaveSkills(entry.bullets, gaps, { limit: 3 });
+  // The generic one-line skill bullet is the fallback only when no real
+  // bullet could take any of the job's tools. Methods (Deep Learning,
+  // Computer Vision) never get one: "Applied Deep Learning to build …
+  // models" is filler, and the summary and Skills already name them.
+  const leftover = weave.woven.length ? 0 : skillLimit;
+  const tools = weave.rest.filter((keyword) => !isMethodTerm(keyword));
+  const extra = leftover > 0 ? skillBullets(tools, { limit: leftover }) : { bullets: [], used: [] };
+  const skills = { bullets: extra.bullets, used: [...weave.used, ...extra.used] };
   const added = [...lead, ...skills.bullets];
-  if (!added.length) return plan;
+  if (!added.length && !weave.woven.length) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
-  entry.bullets = [...emphasizeBullets(added, keywords), ...entry.bullets];
-  entry.jdLead = added.length;
+  const wovenFirst = [
+    ...weave.woven.slice().sort((a, b) => a - b).map((index) => weave.bullets[index]),
+    ...weave.bullets.filter((_, index) => !weave.woven.includes(index)),
+  ];
+  entry.bullets = [...emphasizeBullets(added, keywords), ...wovenFirst];
+  entry.jdLead = added.length + weave.woven.length;
   const notes = [...(plan.notes || [])];
   if (lead.length) {
     notes.push(`Led the latest role with ${lead.length} bullet${lead.length === 1 ? '' : 's'} ${aiLead.length ? 'DeepSeek wrote' : 'written'} from the job description's responsibilities and requirements, using its keywords in new wording. Review them and be ready to discuss them in an interview.`);
@@ -815,6 +837,14 @@ function insertWorkingKnowledge(summary = '', sentence = '') {
   const plain = (item) => item.replace(/\*\*/g, '');
   const recent = sentences.findIndex((item, i) => i > 0 && /^(?:Most recently|Currently pursuing)\b/i.test(plain(item)));
   const at = recent > 0 ? recent : sentences.length;
+  // A one-tool sentence ("Hands-on experience with C++.") reads as an
+  // afterthought and often wraps onto a line of its own, so a single tool
+  // joins the sentence before it instead.
+  const single = /^Hands-on experience with ([^,]+?)\.$/.exec(plain(sentence));
+  if (single && !/\band\b/.test(single[1]) && at > 0) {
+    sentences[at - 1] = `${sentences[at - 1].replace(/[.!?]$/, '')}, plus hands-on experience with ${single[1]}.`;
+    return normalizeText(sentences.join(' '));
+  }
   sentences.splice(at, 0, sentence);
   return normalizeText(sentences.join(' '));
 }
@@ -990,6 +1020,7 @@ export function normalizePlan(plan = {}, master = {}) {
     alignment: Array.isArray(plan.alignment) ? plan.alignment : [],
     layout: plan.layout && typeof plan.layout === 'object' ? plan.layout : null,
     format: plan.format && typeof plan.format === 'object' ? plan.format : null,
+    targetTitle: typeof plan.targetTitle === 'string' ? normalizeText(plan.targetTitle) : '',
   };
 }
 
@@ -1017,6 +1048,7 @@ export function materializePlan(master, plan) {
     certifications: safe.certifications,
     layout: safe.layout,
     format: safe.format,
+    targetTitle: safe.targetTitle,
     meta: { ...(master.meta || {}), tailored: true, source: safe.source },
   };
 }
@@ -1027,8 +1059,8 @@ export function resumePlainText(master, plan) {
   const lines = [];
   if (p.name) lines.push(p.name);
   const contact = [p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
-  if (contact.length) lines.push(contact.join('  •  '));
-  lines.push('', 'PROFESSIONAL SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
+  if (contact.length) lines.push(contact.join(' | '));
+  lines.push('', data.targetTitle || 'PROFESSIONAL SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
   lines.push('', 'WORK EXPERIENCE');
   for (const role of data.experience) {
     lines.push(`${role.title}, ${role.company}\t${role.dates}`);
@@ -1043,8 +1075,7 @@ export function resumePlainText(master, plan) {
   }
   lines.push('', 'TECHNICAL SKILLS');
   for (const group of data.skills || []) {
-    const separator = group.label.toLowerCase() === 'cloud' ? ' • ' : ', ';
-    lines.push(`${group.label}: ${(group.items || []).join(separator)}`);
+    lines.push(`${group.label}: ${(group.items || []).join(skillSeparator(group))}`);
   }
   const schools = educationList(data.education);
   if (schools.length) {
