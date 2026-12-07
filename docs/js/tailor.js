@@ -587,8 +587,11 @@ const SHRINK_ORDER = [
 const KEEP_SENTENCE_RE = /^(?:Currently pursuing|Hands-on experience)\b|\bplus hands-on experience with\b/i;
 
 export function shrinkSummary(summary, maxChars = 480) {
-  const text = normalizeText(summary);
+  let text = normalizeText(summary);
   if (text.length <= maxChars) return text;
+  // ", plus hands-on experience with X." rides on another sentence; split it
+  // off so that sentence can go while the job's tools stay.
+  text = text.replace(/,\s*plus hands-on experience with ([^.]+)\./i, '. Hands-on experience with $1.');
   // Split only at a sentence end followed by a capital (or bold), so "M.S. in"
   // and "Node.js" stay whole.
   const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z*])/);
@@ -607,9 +610,27 @@ export function shrinkSummary(summary, maxChars = 480) {
   }
   const out = sentences.join(' ');
   if (out.length <= maxChars && out.length >= 120) return out;
+  // Still too long with the job's tools left: drop tools from the end of the
+  // "Hands-on experience with" list before losing the whole sentence.
+  const toolsAt = sentences.findIndex((sentence, i) => i > 0 && /^Hands-on experience with /i.test(plain(sentence)));
+  if (toolsAt > 0) {
+    const items = plain(sentences[toolsAt]).replace(/^Hands-on experience with /i, '').replace(/\.$/, '')
+      .split(/,\s+(?:and\s+)?|\s+and\s+/).filter(Boolean);
+    while (items.length > 1) {
+      items.pop();
+      sentences[toolsAt] = `Hands-on experience with ${joinNatural(items)}.`;
+      if (length() <= maxChars) return sentences.join(' ');
+    }
+  }
   const slice = text.slice(0, maxChars);
-  const cut = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf(', '), slice.lastIndexOf('; '), slice.lastIndexOf(' '));
-  return `${slice.slice(0, cut > maxChars * 0.55 ? cut : slice.length).trim().replace(/[.,;:]$/, '')}.`;
+  // End on a whole sentence when one fits; a cut clause reads as broken
+  // ("…from data curation to deployment, plus.").
+  const sentenceEnd = slice.lastIndexOf('. ');
+  if (sentenceEnd >= 120) return slice.slice(0, sentenceEnd + 1).trim();
+  const cut = Math.max(slice.lastIndexOf(', '), slice.lastIndexOf('; '), slice.lastIndexOf(' '));
+  return `${slice.slice(0, cut > maxChars * 0.55 ? cut : slice.length).trim()
+    .replace(/(?:[\s,;:]+(?:plus|and|or|with|including|in|of|for|to|the|a|an|across|while|hands-on))+[\s,;:]*$/i, '')
+    .replace(/[.,;:]$/, '')}.`;
 }
 
 export function buildLocalPlan(master, jd, report = null) {
@@ -775,9 +796,10 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
       limit: limit + 2,
       evidence: resumeToText(master),
     })
-      // A one-clause line ("Shipped models with Docker.") reads as filler to a
-      // recruiter; keep only bullets with enough substance.
-      .filter((bullet) => String(bullet).replace(/\*\*/g, '').length >= 60)
+      // A one-clause line ("Delivered interpretability tools and visualization
+      // frameworks.") reads as filler to a recruiter; keep only bullets with
+      // enough substance.
+      .filter((bullet) => String(bullet).replace(/\*\*/g, '').length >= 80)
       .slice(0, limit);
   // Recruiters read the first lines of the latest role. Required tools and
   // skills those lines still do not name are woven into the role's real
@@ -850,6 +872,29 @@ function toolLikeTerms(jd, resumeText) {
 
 const MAX_ADDED_KEYWORDS = 14;
 const MAX_SUMMARY_KEYWORDS = 4;
+const MAX_UNSHOWN_TERMS = 3;
+
+/**
+ * The job's most important terms (required first) that the resume has but
+ * neither the summary nor the latest role names. Umbrella labels ("Machine
+ * Learning", "Data Science") are skipped: the opening line already covers them.
+ */
+function unshownTopTerms(plan, master, jd, skip = new Set()) {
+  const latestId = (master.experience || [])[0]?.id;
+  const latest = (plan.experience || []).find((role) => role.id === latestId);
+  const shown = [plan.summary || '', ...((latest && latest.bullets) || [])].join(' ').replace(/\*\*/g, '');
+  return analyzeJd(jd).keywords
+    .filter((keyword) => keyword.score !== false && keyword.category !== 'Domain')
+    .filter((keyword) => !UMBRELLA_TERMS.has(keyword.name.toLowerCase()) && !skip.has(keyword.name.toLowerCase()))
+    .sort((a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)) || (b.weight || 0) - (a.weight || 0))
+    .slice(0, 10)
+    .filter((keyword) => {
+      const term = TERM_BY_NAME.get(keyword.name.toLowerCase());
+      return term && countTerm(shown, term) === 0;
+    })
+    .slice(0, MAX_UNSHOWN_TERMS)
+    .map((keyword) => keyword.name);
+}
 const ADDITIONAL_GROUP = 'Additional Skills';
 
 /**
@@ -900,7 +945,11 @@ export function addJdKeywords(plan, master, jd) {
   // Terms leadLatestRoleWithJd named in the latest role: the summary and the
   // Skills section must name them too, or the three parts disagree.
   const woven = (plan.wovenTerms || []).filter((name) => TERM_BY_NAME.has(name.toLowerCase()));
-  if (!missing.length && !focusTerms.length && !woven.length) return plan;
+  // The job's top terms that the resume shows only in Skills or an older role
+  // ("Data Quality" for Meta): a recruiter reads the summary and the latest
+  // role first, so the summary names them too.
+  const unshown = unshownTopTerms(plan, master, jd, missingNames);
+  if (!missing.length && !focusTerms.length && !woven.length && !unshown.length) return plan;
 
   const matchedTerms = (report.matched || [])
     .map((keyword) => TERM_BY_NAME.get(keyword.name.toLowerCase()))
@@ -936,7 +985,7 @@ export function addJdKeywords(plan, master, jd) {
   }
   const summaryText = normalizeText(plan.summary || '').replace(/\*\*/g, '');
   const wovenForSummary = woven.filter((name) => countTerm(summaryText, TERM_BY_NAME.get(name.toLowerCase())) === 0);
-  if (!added.length && !wovenForSummary.length) return plan;
+  if (!added.length && !wovenForSummary.length && !unshown.length) return plan;
 
   if (additions.has(ADDITIONAL_GROUP) && !skills.some((group) => group.label === ADDITIONAL_GROUP)) {
     // Place the new group right after Languages so the two-page fitter, which
@@ -962,6 +1011,9 @@ export function addJdKeywords(plan, master, jd) {
       ...missing.map((keyword) => keyword.name),
     ].filter((name) => added.includes(name)),
   ]).slice(0, MAX_SUMMARY_KEYWORDS)
+    .concat(unshown)
+    .filter((name, index, all) => all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index)
+    .slice(0, MAX_SUMMARY_KEYWORDS + MAX_UNSHOWN_TERMS)
     // Tool names keep their casing; generic JD phrases such as "Cooling" read
     // better in lower case inside a sentence. Acronyms stay upper case.
     .map((name) => (genericTerms.has(name) && name !== name.toUpperCase() ? name.toLowerCase() : name));

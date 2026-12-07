@@ -131,7 +131,7 @@ solutions stakeholders standards support supported system systems teams technica
 training used using various where which within workflows world`.split(/\s+/));
 
 function stem(word) {
-  return word.replace(/(?:ations?|ing|ed|es|s)$/, '');
+  return word.replace(/(?:ations?|ing|ed|es|e|s)$/, '');
 }
 
 function evidenceSet(text) {
@@ -170,6 +170,40 @@ function cloudKey(name) {
 /** Clouds a line names, as aws / azure / gcp. */
 export function cloudsIn(text) {
   return new Set([...String(text).replace(/\*\*/g, '').matchAll(CLOUD_RE)].map((match) => cloudKey(match[1])));
+}
+
+// Words that belong to a known skill or tool name ("bedrock", "kubernetes").
+const TERM_WORDS = new Set(TERMS
+  .flatMap((term) => [term.name, ...(term.aliases || [])])
+  .flatMap((name) => contentWords(name)));
+
+// A scale number ("50,000+", "30%"), not a digit inside a name ("GPT-4", "S3").
+const SCALE_NUMBER_RE = /(?<![A-Za-z0-9-])\d[\d,.]*\s*(?:%|\+|k\b|m\b|x\b)?/i;
+
+/**
+ * DeepSeek's job-led bullets get the same checks as the rule-based ones:
+ * no job-ad voice, no borrowed numbers, no cloud the latest role does not
+ * use (Lisinski is Azure), no more than three subject words that neither
+ * the resume nor a known tool name backs ("safety events", "geospatial"),
+ * and no work taken from an older role.
+ */
+export function trustworthyJdBullet(bullet, { evidence = '', roleBullets = [], roleEvidence = '' } = {}) {
+  const text = String(bullet || '').replace(/\*\*/g, '');
+  if (JOB_AD_RE.test(text) || SCALE_NUMBER_RE.test(text)) return false;
+  const roleClouds = cloudsIn(roleBullets.join(' '));
+  if (roleClouds.size && [...cloudsIn(text)].some((cloud) => !roleClouds.has(cloud))) return false;
+  if (!evidence) return true;
+  const evidenceWords = evidenceSet(evidence);
+  const words = contentWords(text).filter((word) => !COMMON_WORDS.has(word) && !TERM_WORDS.has(word));
+  const known = (set, word) => set.has(word) || set.has(stem(word));
+  const unknown = new Set(words.filter((word) => !known(evidenceWords, word)));
+  if (unknown.size > 3) return false;
+  // Three or more words only the other roles use ("industrial", "sensor" from
+  // THK) means the bullet moves another job's work into the latest role.
+  if (!roleEvidence) return true;
+  const roleWords = evidenceSet(roleEvidence);
+  const borrowed = new Set(words.filter((word) => known(evidenceWords, word) && !known(roleWords, word)));
+  return borrowed.size < 3;
 }
 
 // Swap the opening verb so a bullet does not read as the JD's sentence.
@@ -358,7 +392,7 @@ function plainLength(text) {
 // MLOps" says something the work never was. The summary and Skills name them;
 // only tools join a real bullet.
 const METHOD_CATEGORIES = new Set(['ML & AI', 'Statistics']);
-const CONCEPT_RE = /^(?:rag|embeddings?|llms?|genai|generative\s+ai|prompt\s+engineering|fine[\s-]tuning.*|agentic.*|multi[\s-]agent.*|llm\s+agents?|vector\s+search|transformers?|foundation\s+models?)$/i;
+const CONCEPT_RE = /^(?:rag|embeddings?|llms?|genai|generative\s+ai|prompt\s+engineering|fine[\s-]tuning.*|agentic.*|multi[\s-]agent.*|llm\s+agents?|vector\s+search|transformers?|foundation\s+models?|data\s+warehous\w*|data\s+lakes?|lakehouse|data\s+visuali[sz]ation|causal\s+inference)$/i;
 // The bullet's first bold phrase when plain words follow it:
 // "**forecasting models** to predict" -> "**forecasting models** with X to predict".
 const FIRST_BOLD_RE = /\*\*[^*]+\*\*(?=\s+[a-z])/;
@@ -439,6 +473,9 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
       const subject = fittingSubject(bullet, fit) ? 4 : 0;
       const list = TOOL_LIST_RE.test(bullet) ? 3 : 0;
       if (!subject && !list) return;
+      // "Power BI dashboards with Tableau": a bullet that already names a tool
+      // of this kind does not take a rival one unless it lists its tools.
+      if (!list && TERMS.some((term) => term.category === category && countTerm(bullet, term) > 0)) return;
       // Earlier bullets are read first.
       const score = 10 - index + subject + list;
       if (score > bestScore) {

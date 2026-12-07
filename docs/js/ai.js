@@ -3,6 +3,7 @@ import { countTerm, resumeToText } from './ats.js';
 import { emphasizePlan } from './emphasis.js';
 import { DEFAULT_WORKER_ENDPOINT } from './jd-import.js';
 import { mentionsCompany, targetCompanyNames } from './company-guard.js';
+import { trustworthyJdBullet } from './jd-bullets.js';
 import { normalizeText, unique } from './util.js';
 import { alignEvidenceRoles, buildLocalSummary, defaultProjects, ensureExperimentationSkill, normalizePlan, shrinkSummary } from './tailor.js';
 
@@ -265,7 +266,17 @@ function validateLatestBullets(candidates, role, { exactCount = true, maxLength 
  * name JD tools, but every number must already exist in the latest role, and
  * first-person or copied-looking text is dropped.
  */
-function validateJdBullets(candidates, role, companies = []) {
+/**
+ * The latest role's own text and the skill names. A new bullet that leans on
+ * words only the older roles use (THK's "industrial IoT sensor data") is
+ * moving that work into the law-firm role.
+ */
+function latestRoleEvidence(role, master) {
+  const skills = (master.skills || []).flatMap((group) => [group.name || group.category || '', ...(group.items || [])]);
+  return [role.title, role.company, ...(role.bullets || []), ...skills].join(' ');
+}
+
+function validateJdBullets(candidates, role, companies = [], evidence = '', roleEvidence = '') {
   if (!Array.isArray(candidates)) return [];
   const roleText = [role.title, role.company, ...(role.bullets || [])].join(' ');
   const roleNumbers = new Set((roleText.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
@@ -278,6 +289,9 @@ function validateJdBullets(candidates, role, companies = []) {
     if (mentionsCompany(value, companies)) continue;
     const numbers = value.match(/\d[\d,.]*%?/g) || [];
     if (numbers.some((number) => !roleNumbers.has(number.replace(/[,.]+$/, '')))) continue;
+    // Same checks as the rule-based job-led bullets: no copied job-ad voice,
+    // no borrowed scale numbers, no other cloud, no off-domain claims.
+    if (!trustworthyJdBullet(value, { evidence, roleEvidence, roleBullets: role.bullets || [] })) continue;
     out.push(/[.!]$/.test(value) ? value : `${value}.`);
   }
   return out;
@@ -398,7 +412,7 @@ function validatePlan(raw, master, report, opts = {}) {
     skills,
     notes,
   }, master);
-  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || []) : [];
+  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || [], masterText, latestRoleEvidence(roles[0], master)) : [];
   const aiFormat = raw.format && typeof raw.format === 'object'
     ? { pages: Number(raw.format.pages) || null, grad_role: raw.format.grad_role === true, reason: String(raw.format.reason || '').slice(0, 200) }
     : null;
@@ -483,7 +497,7 @@ ONE-PAGE FORMAT (layout_budget.pages is 1):
 JD-ALIGNED BULLETS (the one exception to the no-new-tools rule):
 - Also return "jd_bullets": 2-3 NEW bullets for the most recent role that answer the job's top responsibilities, most important first.
 - Use the job's key terms (tools, methods, responsibilities) so a recruiter searching for them finds them, but never copy the job's sentences. Rephrase them as completed work at the latest employer, tied to that role's real context (its domain, data, users, or stakeholders).
-- Where it fits naturally, reuse a scale or metric that already appears in the latest role's bullets (for example a case count or stakeholder count). Never invent a new number or percentage.
+- Do not put any number, percentage or scale in these bullets: the real metrics stay on the role's real bullets. Never claim a cloud the latest role does not use, and never describe a domain the resume never shows (only the latest role's own data, users and stakeholders).
 - Past tense, start with a strong action verb, no first person, ${onePage ? '110-200' : '120-230'} characters each. Bold 1-3 key JD terms with **double asterisks**.`
     : '';
   const jdBulletsShape = wantJdBullets ? '\n  "jd_bullets": ["new JD-aligned bullet 1", "new JD-aligned bullet 2"],' : '';
