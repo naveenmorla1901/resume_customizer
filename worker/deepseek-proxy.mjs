@@ -743,6 +743,7 @@ const BROWSER_LIMIT_RE = /429|rate limit|too many/i;
 // against Cloudflare's daily browser time (10 minutes a day on the free
 // plan), and a long keep_alive used it up after only a few resumes.
 const BROWSER_KEEP_ALIVE_MS = 30_000;
+const SKIPPED_ASSET_RE = /\/js\/vendor\/(?:docx\.iife|jszip\.min)\.js|\/favicon\.svg/;
 const BROWSER_MAX_WAIT_MS = 75_000;
 
 /**
@@ -841,12 +842,14 @@ async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company
   let page;
   try {
     page = await browser.newPage();
-    await page.setCacheEnabled(false);
     page.setDefaultTimeout(PDF_TIMEOUT_MS);
 
-    await page.goto(`${APP_URL}?api=${Date.now()}`, {
-      waitUntil: 'networkidle0',
-      timeout: PDF_TIMEOUT_MS,
+    // Skip files the PDF never uses (the Word export library, the zip
+    // reader for imports, the favicon) to save browser time.
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      if (SKIPPED_ASSET_RE.test(request.url())) request.abort().catch(() => {});
+      else request.continue().catch(() => {});
     });
 
     const settings = ai
@@ -863,14 +866,23 @@ async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company
         }
       : { useAI: false, pageMode: normalizePages(pages), targetCompany: String(company || '').slice(0, 80) };
 
-    await page.evaluate(({ masterData, settingsData }) => {
-      localStorage.clear();
-      localStorage.setItem('resumeStudio.v1.master', JSON.stringify(masterData));
-      localStorage.setItem('resumeStudio.v1.onboarded', 'true');
-      localStorage.setItem('resumeStudio.v1.settings', JSON.stringify(settingsData));
-    }, { masterData: master, settingsData: settings });
+    // Store the master and settings before the app's scripts run, so the
+    // app is loaded only once instead of loaded, filled and reloaded.
+    await page.evaluateOnNewDocument((masterJson, settingsJson) => {
+      try {
+        localStorage.clear();
+        localStorage.setItem('resumeStudio.v1.master', masterJson);
+        localStorage.setItem('resumeStudio.v1.onboarded', 'true');
+        localStorage.setItem('resumeStudio.v1.settings', settingsJson);
+      } catch { /* storage is unavailable on about:blank */ }
+    }, JSON.stringify(master), JSON.stringify(settings));
 
-    await page.reload({ waitUntil: 'networkidle0', timeout: PDF_TIMEOUT_MS });
+    await page.goto(`${APP_URL}?api=${Date.now()}`, { waitUntil: 'load', timeout: PDF_TIMEOUT_MS });
+    // The app has finished starting once it has drawn the master resume.
+    await page.waitForFunction(
+      () => document.querySelector('#preview-mount .resume-page'),
+      { timeout: PDF_TIMEOUT_MS },
+    );
 
     await page.evaluate(() => {
       const modal = document.getElementById('welcome-modal');
