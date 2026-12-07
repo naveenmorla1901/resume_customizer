@@ -733,9 +733,10 @@ function withJobTitle(jd = '', jobTitle = '') {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const BROWSER_LIMIT_RE = /429|rate limit|too many/i;
-// Keep a finished browser open this long so the next resume in a batch can
-// reuse it instead of counting against Cloudflare's new-browser limit.
-const BROWSER_KEEP_ALIVE_MS = 120_000;
+// Close each browser as soon as its resume is done: idle open time counts
+// against Cloudflare's daily browser time (10 minutes a day on the free
+// plan), and a long keep_alive used it up after only a few resumes.
+const BROWSER_KEEP_ALIVE_MS = 30_000;
 const BROWSER_MAX_WAIT_MS = 75_000;
 
 /**
@@ -745,6 +746,8 @@ const BROWSER_MAX_WAIT_MS = 75_000;
  */
 async function acquireBrowser(env) {
   const started = Date.now();
+  let lastError = '';
+  let lastLimits = null;
   for (let attempt = 0; ; attempt += 1) {
     try {
       const sessions = await puppeteer.sessions(env.BROWSER);
@@ -759,6 +762,7 @@ async function acquireBrowser(env) {
     let delay = 0;
     try {
       const limits = await puppeteer.limits(env.BROWSER);
+      lastLimits = limits;
       if (limits && limits.allowedBrowserAcquisitions === 0) {
         delay = Math.max(1_000, Number(limits.timeUntilNextAllowedBrowserAcquisition) || 5_000);
       }
@@ -768,21 +772,53 @@ async function acquireBrowser(env) {
       try {
         return await puppeteer.launch(env.BROWSER, { keep_alive: BROWSER_KEEP_ALIVE_MS });
       } catch (error) {
-        if (!BROWSER_LIMIT_RE.test(String(error?.message || error))) throw error;
+        lastError = String(error?.message || error).slice(0, 300);
+        if (!BROWSER_LIMIT_RE.test(lastError)) throw error;
+        if (/time limit|daily|quota|per day/i.test(lastError)) break;
         delay = Math.min(20_000, 4_000 * 2 ** attempt);
       }
     }
 
-    if (Date.now() + delay - started > BROWSER_MAX_WAIT_MS) {
-      const error = new Error(
-        'Cloudflare browser limit reached (too many resumes at once, or the daily browser time is used up). '
-        + 'Wait a minute and try again, one resume at a time.',
-      );
-      error.status = 429;
-      throw error;
-    }
+    if (Date.now() + delay - started > BROWSER_MAX_WAIT_MS) break;
     await wait(delay + Math.floor(Math.random() * 1_000));
   }
+  throw browserLimitError(lastError, lastLimits);
+}
+
+function browserLimitError(detail = '', limits = null) {
+  const daily = /time limit|daily|quota|per day/i.test(detail);
+  const parts = [
+    daily
+      ? 'Cloudflare daily browser time is used up (10 minutes a day on the free plan). It resets at 00:00 UTC.'
+      : 'Cloudflare browser limit reached. Wait a minute and try again, one resume at a time.',
+  ];
+  if (detail) parts.push(`Cloudflare said: ${detail}`);
+  if (limits) {
+    parts.push(`Limits: ${JSON.stringify({
+      activeSessions: (limits.activeSessions || []).length,
+      maxConcurrentSessions: limits.maxConcurrentSessions,
+      allowedBrowserAcquisitions: limits.allowedBrowserAcquisitions,
+      timeUntilNextAllowedBrowserAcquisition: limits.timeUntilNextAllowedBrowserAcquisition,
+    })}`);
+  }
+  const error = new Error(parts.join(' '));
+  error.status = 429;
+  return error;
+}
+
+/** Live Browser Rendering limits and open sessions, for the status tool. */
+async function browserStatus(env) {
+  if (!env.BROWSER) return null;
+  const out = {};
+  try { out.limits = await puppeteer.limits(env.BROWSER); } catch (error) { out.limitsError = String(error?.message || error).slice(0, 300); }
+  try {
+    out.sessions = (await puppeteer.sessions(env.BROWSER) || []).map((session) => ({
+      id: session.sessionId,
+      inUse: Boolean(session.connectionId),
+      startTime: session.startTime,
+    }));
+  } catch (error) { out.sessionsError = String(error?.message || error).slice(0, 300); }
+  return out;
 }
 
 async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company = '', jobTitle = '' }) {
@@ -882,9 +918,9 @@ async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company
     });
     return { pdf, meta };
   } finally {
-    // Leave the browser running (keep_alive) for the next resume to reuse.
+    // Close the browser so idle time does not use up the daily allowance.
     try { await page?.close(); } catch { /* already gone */ }
-    try { browser.disconnect(); } catch { /* already gone */ }
+    try { await browser.close(); } catch { try { browser.disconnect(); } catch { /* already gone */ } }
   }
 }
 
@@ -1046,6 +1082,7 @@ function createResumeMcpServer(env, baseUrl) {
       browserConfigured: Boolean(env.BROWSER),
       deepSeekConfigured: Boolean(env.DEEPSEEK_API_KEY),
       masterStored: Boolean(await loadStoredMaster(env)),
+      browser: await browserStatus(env),
     };
     return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }] };
   });
