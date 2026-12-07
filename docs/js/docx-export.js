@@ -2,7 +2,7 @@
  * DOCX export for Resume Studio.
  *
  * Plain one-column Word layout, matching the preview:
- *   US Letter, 0.5" margins (one page: 0.39" top/bottom), Times New Roman,
+ *   US Letter, 0.5" margins (one page: 0.39" top/bottom), Times New Roman (two pages: Arial 9.5pt),
  *   all black, 16pt bold name, 10pt bold upper-case headings with no rule,
  *   10pt body with no bold inside sentences, links that look like text,
  *   right tab at the 7.5" text edge.
@@ -13,8 +13,10 @@
 import { educationList, parseInlineMarkdown, skillSeparator } from './util.js';
 
 const BODY = '000000';
-const FONT = 'Times New Roman';
-const SIZE = 20; // 10pt body, headings, and titles
+// One page: Times New Roman. Two pages: Arial, simpler to read across a
+// longer resume. Set per document in buildResumeDocx.
+let FONT = 'Times New Roman';
+let SIZE = 20; // 10pt body, headings, and titles (two pages: 9.5pt Arial)
 // Letter width (12240 twips) minus the 720-twip left and right margins.
 const RIGHT_TAB = 10800;
 const BULLET_REF = 'resume-bullets';
@@ -163,6 +165,8 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
   const children = [];
   const layout = data.layout || {};
   const onePage = data.format?.pages === 1;
+  FONT = onePage ? 'Times New Roman' : 'Arial';
+  SIZE = onePage ? 20 : 19;
   const grad = Boolean(data.format?.grad);
   const schools = educationList(data.education || master.education);
   const certs = data.certifications || (onePage ? [] : master.certifications || []);

@@ -372,11 +372,19 @@ const WEAVE_FIT = {
   'Databases': /\b(?:sql|data(?:base)?s?|queries|schemas?|pipelines?|etl|warehouse)\b/i,
   'Cloud': /\b(?:deploy\w*|azure|aws|gcp|cloud|functions|pipelines?|production|serverless)\b/i,
   'DevOps & MLOps': /\b(?:deploy\w*|ci\/cd|release|mlops|containers?|docker|kubernetes|monitor\w*|production)\b/i,
+  'Query languages': /\b(?:data\s+pipelines?|etl|quer(?:y|ies)|databases?|data\s+warehouse|warehouse|schemas?)\b/i,
+  'Statistical computing': /\b(?:forecast\w*|statistic\w*|predict\w*|regression|time\s+series)\b/i,
   'BI & Visualization': /\b(?:dashboards?|reports?|reporting|kpis?|visuali\w*|power\s+bi|tableau)\b/i,
   'Statistics': /\b(?:forecast\w*|statistic\w*|a\/b|experiment\w*|hypothes\w*|models?)\b/i,
   // 'Data & Analytics' (Big Data, Data Science) names a whole field, not
   // something a bullet was built with; the summary names those.
 };
+
+// SQL belongs with data pipelines and queries ("data pipelines using Python
+// and SQL"), not with models or deployments ("forecasting models with SQL",
+// "CI/CD pipelines with SQL"); R belongs with forecasting and statistics,
+// not with API code.
+const WEAVE_CATEGORY = { sql: 'Query languages', nosql: 'Query languages', r: 'Statistical computing' };
 
 // "using **Azure Functions** and Python" — a tool list a new tool can join.
 const TOOL_ITEM = String.raw`(?:\*\*)?[A-Z][A-Za-z0-9.+#/-]*(?:\s[A-Z][A-Za-z0-9.+#/-]*){0,3}(?:\*\*)?`;
@@ -447,8 +455,9 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
     // Agile and Scrum are ways of working, not tools a bullet was built with.
     if (PRACTICE_NAMES.test(keyword.name) || !WEAVE_FIT[keyword.category]) continue;
     if (isMethodTerm(keyword)) continue;
-    if (!groups.has(keyword.category)) groups.set(keyword.category, []);
-    const list = groups.get(keyword.category);
+    const category = WEAVE_CATEGORY[keyword.name.toLowerCase()] || keyword.category;
+    if (!groups.has(category)) groups.set(category, []);
+    const list = groups.get(category);
     if (list.length < perBullet) list.push(keyword);
   }
   // A role that names its cloud (Lisinski: Azure) never gains another one:
@@ -473,6 +482,10 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
       const subject = fittingSubject(bullet, fit) ? 4 : 0;
       const list = TOOL_LIST_RE.test(bullet) ? 3 : 0;
       if (!subject && !list) return;
+      // A dashboard tool joins only a bullet about dashboards or reports, not
+      // the build tools of one that mentions "reporting" in passing
+      // ("sentiment analysis using Azure Functions, Python, and Tableau").
+      if (category === 'BI & Visualization' && !subject) return;
       // "Power BI dashboards with Tableau": a bullet that already names a tool
       // of this kind does not take a rival one unless it lists its tools.
       if (!list && TERMS.some((term) => term.category === category && countTerm(bullet, term) > 0)) return;
