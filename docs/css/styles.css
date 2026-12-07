@@ -349,10 +349,6 @@ textarea::placeholder, input::placeholder { color: #98a2b3; }
   text-transform: uppercase;
 }
 .section-title-first { margin-top: 0; }
-.summary-title {
-  font-weight: 700; line-height: calc(11.5pt + var(--fill-line, 0pt));
-  margin: calc(4pt + var(--fill-gap, 0pt)) 0 0;
-}
 .resume-summary { margin: calc(.5pt + var(--fill-small, 0pt)) 0 calc(1pt + var(--fill-small, 0pt)); text-align: justify; }
 .job-title {
   display: flex; justify-content: space-between; align-items: baseline; gap: 12pt;

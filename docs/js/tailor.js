@@ -648,10 +648,38 @@ export function buildLocalPlan(master, jd, report = null) {
 
 const ROLE_NOUN_RE = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|operator|technician|administrator|researcher|director|coordinator|strategist|statistician|programmer)s?\b/i;
 
-/** The JD's role title, compacted, or '' when it does not look like a role. */
+const AI_TITLE_RE = /\b(?:ai|a\.i\.|genai|gen ai|generative|llms?|artificial intelligence|agents?|agentic|prompt)\b/i;
+const ML_TITLE_RE = /\b(?:ml|mle|machine learning|deep learning|data science|computer vision|cv|nlp|perception|autonomy|autonomous|robotics?|mlops|research|applied|modeling)\b/i;
+const DATA_ENG_TITLE_RE = /\b(?:data|etl|analytics|bi|business intelligence|platform|pipeline)\s+(?:engineer|developer|architect)/i;
+
+/**
+ * A plain role name for the resume: Data Scientist, Machine Learning
+ * Engineer, AI Engineer, Data Analyst or Data Engineer. The posting's exact
+ * title ("Mid/Senior AI Engineer", "Data Science and Machine Learning Software
+ * Engineer") never reaches the resume: no seniority, no slashes, no long mixes.
+ */
+export function plainRoleTitle(postedTitle = '', jd = '') {
+  const title = cleanRoleTitle(String(postedTitle || ''), { dropSeniority: true }).replace(/[/&]/g, ' ');
+  if (!ROLE_NOUN_RE.test(title) && !/\b(?:data scien|machine learning|ml|ai)\b/i.test(title)) return '';
+  const body = String(jd || '');
+  const count = (re) => (body.match(new RegExp(re.source, 'gi')) || []).length;
+
+  if (/\banalyst\b/i.test(title)) return 'Data Analyst';
+  if (/\bscientist\b/i.test(title)) return 'Data Scientist';
+  if (DATA_ENG_TITLE_RE.test(title) && !ML_TITLE_RE.test(title) && !AI_TITLE_RE.test(title)) return 'Data Engineer';
+  // Engineers, developers, researchers and titles with no clear noun.
+  const ai = AI_TITLE_RE.test(title);
+  const ml = ML_TITLE_RE.test(title);
+  if (ai && !ml) return 'AI Engineer';
+  if (ml && !ai) return 'Machine Learning Engineer';
+  if (!ai && !ml && /\bdata scien/i.test(title)) return 'Data Scientist';
+  // Both or neither in the title: the posting's own wording decides.
+  return count(AI_TITLE_RE) > count(ML_TITLE_RE) ? 'AI Engineer' : 'Machine Learning Engineer';
+}
+
+/** The plain role name for the JD, or '' when its title does not look like a role. */
 export function targetRoleTitle(jd = '') {
-  const title = cleanRoleTitle(withoutJuniorLevel(compactTitle(analyzeJd(jd).title || '', { maxWords: 7, maxChars: 60 })));
-  return ROLE_NOUN_RE.test(title) ? title : '';
+  return plainRoleTitle(compactTitle(analyzeJd(jd).title || '', { maxWords: 9, maxChars: 80 }), jd);
 }
 
 /**
@@ -695,9 +723,9 @@ export function mirrorJobTitle(plan, master, jd) {
   if (normalizeText(latest.title).toLowerCase() !== title.toLowerCase()) {
     notes.push(`Opened the summary with the job title "${title}". Your latest role keeps its real title ("${latest.title}") so it matches employment verification.`);
   }
-  // The resume shows the job title as a bold line above the summary, the way
-  // plain one-column resumes open ("AI / ML Engineer").
-  return { ...plan, summary, notes, targetTitle: title };
+  // The summary sits under a plain SUMMARY heading; its opening words
+  // already name the role, so no separate title line repeats it.
+  return { ...plan, summary, notes, targetTitle: '' };
 }
 
 const JD_LEAD_BULLETS = 3;
@@ -1060,7 +1088,7 @@ export function resumePlainText(master, plan) {
   if (p.name) lines.push(p.name);
   const contact = [p.phone, p.email, ...(p.links || []).map((l) => l.label)].filter(Boolean);
   if (contact.length) lines.push(contact.join(' | '));
-  lines.push('', data.targetTitle || 'PROFESSIONAL SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
+  lines.push('', 'SUMMARY', String(data.summary || '').replace(/\*\*/g, ''));
   lines.push('', 'WORK EXPERIENCE');
   for (const role of data.experience) {
     lines.push(`${role.title}, ${role.company}\t${role.dates}`);

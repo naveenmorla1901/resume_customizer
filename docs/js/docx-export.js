@@ -220,16 +220,8 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
   }));
   children.push(contactLine(docx, profile));
 
-  // Summary, under the job title as a bold line when there is one.
-  if (data.targetTitle) {
-    children.push(new Paragraph({
-      keepNext: true,
-      spacing: { before: 60 + oneExtra, after: 0 },
-      children: [new TextRun({ text: data.targetTitle, bold: true, size: SIZE, font: FONT, color: BODY })],
-    }));
-  } else {
-    children.push(sectionHeading(docx, 'PROFESSIONAL SUMMARY', { extra: oneExtra }));
-  }
+  // Summary under its section heading.
+  children.push(sectionHeading(docx, 'SUMMARY', { extra: oneExtra }));
   children.push(new Paragraph({
     alignment: 'both',
     spacing: { before: 10 + oneExtra, after: 20 + oneExtra },

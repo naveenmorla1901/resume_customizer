@@ -56,11 +56,9 @@ function projectTitleHtml(project) {
   return `<div class="project-title">${name}${tech}</div>`;
 }
 
-/** The job title as a bold line over the summary, or a plain heading. */
+/** The summary under its section heading. */
 function summaryHtml(data) {
-  const heading = data.targetTitle
-    ? `<div class="summary-title">${escapeHtml(data.targetTitle)}</div>`
-    : sectionTitle('PROFESSIONAL SUMMARY');
+  const heading = sectionTitle('SUMMARY');
   return `${heading}<p class="resume-summary">${plainHtml(data.summary || '')}</p>`;
 }
 
