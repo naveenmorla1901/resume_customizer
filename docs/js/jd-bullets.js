@@ -374,6 +374,7 @@ const WEAVE_FIT = {
   'DevOps & MLOps': /\b(?:deploy\w*|ci\/cd|release|mlops|containers?|docker|kubernetes|monitor\w*|production)\b/i,
   'Query languages': /\b(?:data\s+pipelines?|etl|quer(?:y|ies)|databases?|data\s+warehouse|warehouse|schemas?)\b/i,
   'Statistical computing': /\b(?:forecast\w*|statistic\w*|predict\w*|regression|time\s+series)\b/i,
+  'Web languages': /\b(?:front[\s-]?end|frontend|ui|user\s+interfaces?|interfaces?|web\s+(?:apps?|applications?|pages?)|websites?|react|browser)\b/i,
   'BI & Visualization': /\b(?:dashboards?|reports?|reporting|kpis?|visuali\w*|power\s+bi|tableau)\b/i,
   'Statistics': /\b(?:forecast\w*|statistic\w*|a\/b|experiment\w*|hypothes\w*|models?)\b/i,
   // 'Data & Analytics' (Big Data, Data Science) names a whole field, not
@@ -384,7 +385,18 @@ const WEAVE_FIT = {
 // and SQL"), not with models or deployments ("forecasting models with SQL",
 // "CI/CD pipelines with SQL"); R belongs with forecasting and statistics,
 // not with API code.
-const WEAVE_CATEGORY = { sql: 'Query languages', nosql: 'Query languages', r: 'Statistical computing' };
+// JavaScript and TypeScript belong with web and frontend work, not with
+// models or Python services ("forecasting models with JavaScript").
+const WEAVE_CATEGORY = {
+  sql: 'Query languages',
+  nosql: 'Query languages',
+  r: 'Statistical computing',
+  javascript: 'Web languages',
+  typescript: 'Web languages',
+  'node.js': 'Web languages',
+  html: 'Web languages',
+  css: 'Web languages',
+};
 
 // "using **Azure Functions** and Python" — a tool list a new tool can join.
 const TOOL_ITEM = String.raw`(?:\*\*)?[A-Z][A-Za-z0-9.+#/-]*(?:\s[A-Z][A-Za-z0-9.+#/-]*){0,3}(?:\*\*)?`;
@@ -420,8 +432,12 @@ function weaveInto(bullet, names, { fit = /$^/ } = {}) {
   const bold = names.map((name) => `**${name}**`);
   const list = TOOL_LIST_RE.exec(bullet);
   if (list) {
-    const items = list[2].split(/,\s+(?:and\s+)?|,?\s+and\s+/).filter(Boolean);
-    const rebuilt = `${list[1]} ${joinList([...items, ...bold])}`;
+    // A list that ends the bullet keeps its full stop after the new tools:
+    // "using Azure Functions, Python, and SQL." not "Python., and SQL".
+    const ending = /\.+$/.exec(list[2])?.[0] || '';
+    const items = list[2].slice(0, list[2].length - ending.length)
+      .split(/,\s+(?:and\s+)?|,?\s+and\s+/).filter(Boolean);
+    const rebuilt = `${list[1]} ${joinList([...items, ...bold])}${ending}`;
     return bullet.slice(0, list.index) + rebuilt + bullet.slice(list.index + list[0].length);
   }
   const subject = fittingSubject(bullet, fit);
