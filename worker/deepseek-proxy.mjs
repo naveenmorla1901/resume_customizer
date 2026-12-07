@@ -775,6 +775,10 @@ async function acquireBrowser(env) {
         lastError = String(error?.message || error).slice(0, 300);
         if (!BROWSER_LIMIT_RE.test(lastError)) throw error;
         if (/time limit|daily|quota|per day/i.test(lastError)) break;
+        // A 429 while no browser is open and a new one is allowed means the
+        // daily browser time is used up; waiting will not help today.
+        if (lastLimits && lastLimits.allowedBrowserAcquisitions > 0
+          && !(lastLimits.activeSessions || []).length) break;
         delay = Math.min(20_000, 4_000 * 2 ** attempt);
       }
     }
@@ -786,7 +790,8 @@ async function acquireBrowser(env) {
 }
 
 function browserLimitError(detail = '', limits = null) {
-  const daily = /time limit|daily|quota|per day/i.test(detail);
+  const daily = /time limit|daily|quota|per day/i.test(detail)
+    || Boolean(limits && limits.allowedBrowserAcquisitions > 0 && !(limits.activeSessions || []).length);
   const parts = [
     daily
       ? 'Cloudflare daily browser time is used up (10 minutes a day on the free plan). It resets at 00:00 UTC.'
@@ -799,6 +804,7 @@ function browserLimitError(detail = '', limits = null) {
       maxConcurrentSessions: limits.maxConcurrentSessions,
       allowedBrowserAcquisitions: limits.allowedBrowserAcquisitions,
       timeUntilNextAllowedBrowserAcquisition: limits.timeUntilNextAllowedBrowserAcquisition,
+      usedBrowserTimeSeconds: limits.usedBrowserTimeSeconds,
     })}`);
   }
   const error = new Error(parts.join(' '));
