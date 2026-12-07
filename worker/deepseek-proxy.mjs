@@ -2,6 +2,7 @@ import puppeteer from '@cloudflare/puppeteer';
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler } from 'agents/mcp/server';
 import { z } from 'zod';
+import { renderResumePage, withJobTitle } from './render-page.mjs';
 
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -25,13 +26,15 @@ const RENDER_ROUTE = '/render';
 const BROWSER_STATUS_ROUTE = '/browser-status';
 const MAX_RENDER_BODY_BYTES = 256 * 1024;
 const BACKUP_TIMEOUT_MS = 150_000;
+// Home server: a Docker renderer on the user's own machine, reached
+// through Tailscale Funnel (HOME_RENDER_URL). Last resort when both
+// Cloudflare accounts are out of browser time; it has no daily limit.
+const HOME_TIMEOUT_MS = 180_000;
 const FILE_ROUTE_PREFIX = '/files/';
 const FILE_TTL_SECONDS = 60 * 60;
 const HISTORY_PREFIX = 'history:';
 const HISTORY_TTL_SECONDS = 90 * 24 * 60 * 60;
 const HISTORY_LIMIT = 100;
-const APP_URL = 'https://naveenmorla1901.github.io/resume_customizer/';
-const PROXY_URL = 'https://resume-deepseek-proxy.morla-naveen1901.workers.dev';
 const DEEPSEEK_TOOLS_BASE = 'https://api.deepseek.com';
 const MAX_PDF_BODY_BYTES = 128 * 1024;
 const MAX_MASTER_BODY_BYTES = 128 * 1024;
@@ -39,8 +42,6 @@ const MAX_JD_CHARS = 20_000;
 const MIN_JD_CHARS = 20;
 const MIN_FETCHED_JD_CHARS = 400;
 const MAX_FETCH_URL_CHARS = 8192;
-const PDF_TIMEOUT_MS = 60_000;
-const TAILOR_TIMEOUT_MS = 90_000;
 const FETCH_TIMEOUT_MS = 25_000;
 
 function allowedOrigins(env) {
@@ -717,33 +718,12 @@ async function storePdf(env, pdf, filename) {
   return id;
 }
 
-function normalizePages(value) {
-  const text = String(value ?? 'auto').trim().toLowerCase();
-  if (text === '1' || text === 'one') return '1';
-  if (text === '2' || text === 'two') return '2';
-  return 'auto';
-}
-
-const TITLE_ROLE_RE = /\b(?:engineer|scientist|analyst|developer|architect|manager|specialist|consultant|lead|operator|technician|administrator|researcher|director|coordinator|strategist|statistician|programmer|intern|assistant)s?\b/i;
-
-/**
- * A fetched job page can open with a cookie banner, the company name, or a
- * section heading, which the app would read as the job title. When the
- * caller names the role, state it on the first line so the app uses it.
- */
-function withJobTitle(jd = '', jobTitle = '') {
-  const title = String(jobTitle || '').replace(/\s+/g, ' ').trim();
-  if (!title || !TITLE_ROLE_RE.test(title)) return jd;
-  return `Job title: ${title}\n\n${jd}`;
-}
-
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const BROWSER_LIMIT_RE = /429|rate limit|too many/i;
 // Close each browser as soon as its resume is done: idle open time counts
 // against Cloudflare's daily browser time (10 minutes a day on the free
 // plan), and a long keep_alive used it up after only a few resumes.
 const BROWSER_KEEP_ALIVE_MS = 30_000;
-const SKIPPED_ASSET_RE = /\/js\/vendor\/(?:docx\.iife|jszip\.min)\.js|\/favicon\.svg/;
 const BROWSER_MAX_WAIT_MS = 75_000;
 
 /**
@@ -839,137 +819,52 @@ async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company
   const jd = withJobTitle(rawJd, jobTitle);
 
   const browser = await acquireBrowser(env);
-  let page;
   try {
-    page = await browser.newPage();
-    page.setDefaultTimeout(PDF_TIMEOUT_MS);
-
-    // Skip files the PDF never uses (the Word export library, the zip
-    // reader for imports, the favicon) to save browser time.
-    await page.setRequestInterception(true);
-    page.on('request', (request) => {
-      if (SKIPPED_ASSET_RE.test(request.url())) request.abort().catch(() => {});
-      else request.continue().catch(() => {});
-    });
-
-    const settings = ai
-      ? {
-          connectionMode: 'proxy',
-          proxyUrl: PROXY_URL,
-          model: 'deepseek-flash',
-          endpoint: DEEPSEEK_ENDPOINT,
-          useAI: true,
-          rewriteBullets: true,
-          pageMode: normalizePages(pages),
-          // Lets the app keep the hiring company's name out of the bullets.
-          targetCompany: String(company || '').slice(0, 80),
-        }
-      : { useAI: false, pageMode: normalizePages(pages), targetCompany: String(company || '').slice(0, 80) };
-
-    // Store the master and settings before the app's scripts run, so the
-    // app is loaded only once instead of loaded, filled and reloaded.
-    await page.evaluateOnNewDocument((masterJson, settingsJson) => {
-      try {
-        localStorage.clear();
-        localStorage.setItem('resumeStudio.v1.master', masterJson);
-        localStorage.setItem('resumeStudio.v1.onboarded', 'true');
-        localStorage.setItem('resumeStudio.v1.settings', settingsJson);
-      } catch { /* storage is unavailable on about:blank */ }
-    }, JSON.stringify(master), JSON.stringify(settings));
-
-    await page.goto(`${APP_URL}?api=${Date.now()}`, { waitUntil: 'load', timeout: PDF_TIMEOUT_MS });
-    // The app has finished starting once it has drawn the master resume.
-    await page.waitForFunction(
-      () => document.querySelector('#preview-mount .resume-page'),
-      { timeout: PDF_TIMEOUT_MS },
-    );
-
-    await page.evaluate(() => {
-      const modal = document.getElementById('welcome-modal');
-      if (modal) modal.hidden = true;
-      // printPdf() calls this after populating #print-root; suppress the
-      // browser print dialog so page.pdf() can capture the print layout.
-      window.print = () => {};
-    });
-
-    await page.evaluate(({ jobDescription, useAI }) => {
-      const input = document.getElementById('jd-input');
-      if (!input) throw new Error('Job description input was not found.');
-      input.value = jobDescription;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      const toggle = document.getElementById('ai-toggle');
-      if (toggle) toggle.checked = Boolean(useAI);
-    }, { jobDescription: jd, useAI: ai });
-
-    await page.click('#btn-tailor');
-    await page.waitForFunction(() => {
-      const loading = document.getElementById('loading-modal');
-      const ats = document.getElementById('ats-card');
-      const pages = document.querySelectorAll('#preview-mount .resume-page');
-      // One page for grad roles and jobs under 5 years, two pages otherwise.
-      return Boolean(ats && !ats.hidden && (!loading || loading.hidden) && pages.length >= 1);
-    }, { timeout: TAILOR_TIMEOUT_MS });
-
-    // Let the fit/fill pass settle before capturing the final layout.
-    await new Promise((resolve) => setTimeout(resolve, 750));
-
-    const meta = await page.evaluate(() => {
-      const text = (id) => document.getElementById(id)?.textContent?.trim() || '';
-      const projects = [...document.querySelectorAll('#preview-mount .project-name')]
-        .map((node) => node.textContent.trim())
-        .filter(Boolean);
-      return {
-        score: Number(text('score-value')) || 0,
-        keywordScore: text('keyword-score'),
-        titleScore: text('title-score'),
-        formatScore: text('format-score'),
-        delta: text('score-delta'),
-        role: text('ats-heading'),
-        pages: document.querySelectorAll('#preview-mount .resume-page').length,
-        projects: [...new Set(projects)].slice(0, 4),
-      };
-    });
-
-    await page.click('#btn-print');
-    await page.waitForFunction(
-      () => document.querySelectorAll('#print-root .resume-page').length >= 1,
-      { timeout: 30_000 },
-    );
-
-    const pdf = await page.pdf({
-      printBackground: true,
-      preferCSSPageSize: true,
-    });
-    return { pdf, meta };
+    return await renderResumePage(browser, { master, jd, ai, pages, company });
   } finally {
     // Close the browser so idle time does not use up the daily allowance.
-    try { await page?.close(); } catch { /* already gone */ }
     try { await browser.close(); } catch { try { browser.disconnect(); } catch { /* already gone */ } }
   }
 }
 
 /**
- * Render on this account's browser first; when Cloudflare refuses a browser
- * here (daily time used up or rate limit) and a backup Worker is set
- * (BACKUP_RENDER_URL), render the same resume on the backup account.
+ * Render on this account's browser first. When Cloudflare refuses a browser
+ * here (daily time used up or rate limit), try the backup account's Worker
+ * (BACKUP_RENDER_URL), then the home server (HOME_RENDER_URL).
  */
 async function renderPdf(env, args) {
+  let firstError;
   try {
     return await generatePdf(env, args);
   } catch (error) {
-    const backupUrl = String(env.BACKUP_RENDER_URL || '').trim().replace(/\/+$/, '');
-    if (Number(error?.status) !== 429 || !backupUrl) throw error;
+    if (Number(error?.status) !== 429) throw error;
+    firstError = error;
+  }
+  const fallbacks = [
+    { name: 'backup', url: env.BACKUP_RENDER_URL, timeout: BACKUP_TIMEOUT_MS },
+    { name: 'home', url: env.HOME_RENDER_URL, timeout: HOME_TIMEOUT_MS },
+  ].map((item) => ({ ...item, url: String(item.url || '').trim().replace(/\/+$/, '') }))
+    .filter((item) => item.url);
+  if (!fallbacks.length) throw firstError;
+
+  const failures = [];
+  for (const fallback of fallbacks) {
     try {
-      return await renderOnBackup(env, backupUrl, args);
-    } catch (backupError) {
-      const combined = new Error(`${error.message} Backup account also failed: ${backupError?.message || backupError}`);
-      combined.status = Number(backupError?.status) === 429 ? 429 : 502;
-      throw combined;
+      return await renderOnBackup(env, fallback.url, args, fallback);
+    } catch (error) {
+      failures.push(`${fallback.name}: ${error?.message || error}`);
+      if (fallback === fallbacks.at(-1)) {
+        const combined = new Error(`${firstError.message} Fallbacks also failed (${failures.join('; ')}).`);
+        combined.status = Number(error?.status) === 429 ? 429 : 502;
+        throw combined;
+      }
     }
   }
+  throw firstError;
 }
 
-async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, jobTitle }) {
+async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, jobTitle },
+  { name = 'backup', timeout = BACKUP_TIMEOUT_MS } = {}) {
   const response = await fetch(`${backupUrl}${RENDER_ROUTE}`, {
     method: 'POST',
     headers: {
@@ -977,7 +872,7 @@ async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, 
       Authorization: `Bearer ${env.PDF_API_TOKEN}`,
     },
     body: JSON.stringify({ master, jd, ai, pages, company, jobTitle }),
-    signal: AbortSignal.timeout(BACKUP_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
     let message = `HTTP ${response.status}`;
@@ -988,7 +883,7 @@ async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, 
   }
   let meta = {};
   try { meta = JSON.parse(decodeURIComponent(response.headers.get('X-Resume-Meta') || '%7B%7D')); } catch { /* keep {} */ }
-  meta.account = 'backup';
+  meta.account = name;
   return { pdf: new Uint8Array(await response.arrayBuffer()), meta };
 }
 
@@ -1031,6 +926,17 @@ async function handleBrowserStatus(request, env) {
   return new Response(JSON.stringify(await browserStatus(env)), {
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
+}
+
+async function homeRendererStatus(env) {
+  const homeUrl = String(env.HOME_RENDER_URL || '').trim().replace(/\/+$/, '');
+  if (!homeUrl) return null;
+  try {
+    const response = await fetch(`${homeUrl}/health`, { signal: AbortSignal.timeout(8_000) });
+    return response.ok ? await response.json() : { ok: false, error: `HTTP ${response.status}` };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 200) };
+  }
 }
 
 async function backupBrowserStatus(env) {
@@ -1167,6 +1073,7 @@ function createResumeMcpServer(env, baseUrl) {
         `Length: ${meta.pages === 1 ? 'one page' : 'two pages'}${pages && pages !== 'auto' ? ' (requested)' : ' (chosen from the job description)'}.`,
         'The PDF keeps clickable project links and the "Private project" label for MS-FTAE.',
         meta.account === 'backup' ? 'Rendered on the backup Cloudflare account (the main account’s daily browser time is used up).' : '',
+        meta.account === 'home' ? 'Rendered on the home server (both Cloudflare accounts are out of browser time today).' : '',
       ].filter(Boolean);
       const content = [{ type: 'text', text: lines.join('\n') }];
       if (url) {
@@ -1210,6 +1117,8 @@ function createResumeMcpServer(env, baseUrl) {
       browser: await browserStatus(env),
       backupConfigured: Boolean(env.BACKUP_RENDER_URL),
       backupBrowser: await backupBrowserStatus(env),
+      homeConfigured: Boolean(env.HOME_RENDER_URL),
+      home: await homeRendererStatus(env),
     };
     return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }] };
   });

@@ -1,0 +1,7 @@
+{
+  "name": "resume-home-render",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "puppeteer-core": "^23.11.1" }
+}

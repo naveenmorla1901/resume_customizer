@@ -1,0 +1,34 @@
+# Resume PDF renderer for the home server (last fallback after both
+# Cloudflare accounts). Published on localhost only; Tailscale Funnel
+# forwards one public path to it.
+services:
+  resume-render:
+    build:
+      context: ..
+      dockerfile: home-render/Dockerfile
+    image: resume-render:local
+    container_name: resume-render
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8790:8790"
+    environment:
+      RENDER_TOKEN_FILE: /run/secrets/render_token
+    secrets:
+      - render_token
+    mem_limit: 900m
+    cpus: 2.0
+    shm_size: 256m
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+      - /home/node:size=64m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+secrets:
+  render_token:
+    # A file holding the Worker's PDF_API_TOKEN, kept outside backed-up folders.
+    file: ${RENDER_TOKEN_PATH:-/etc/resume-render/token}

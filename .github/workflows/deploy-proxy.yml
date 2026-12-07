@@ -139,6 +139,25 @@ jobs:
           export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
           printf '%s' "$BACKUP_URL" | npx --yes wrangler@4 secret put BACKUP_RENDER_URL --config "$WRANGLER_CONFIG"
 
+      - name: Point the main Worker at the home server renderer
+        if: steps.config.outputs.configured == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HOME_RENDER_URL: ${{ secrets.HOME_RENDER_URL }}
+          WRANGLER_CONFIG: ${{ steps.kv.outputs.config || 'wrangler.toml' }}
+        run: |
+          HOME_RENDER_URL="$(printf '%s' "$HOME_RENDER_URL" | tr -d '[:space:]')"
+          if [ -z "$HOME_RENDER_URL" ]; then
+            echo "::notice::HOME_RENDER_URL is not set; the home server fallback stays off."
+            exit 0
+          fi
+          CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          printf '%s' "$HOME_RENDER_URL" | npx --yes wrangler@4 secret put HOME_RENDER_URL --config "$WRANGLER_CONFIG"
+
       - name: Store DeepSeek key as a Worker secret
         if: steps.config.outputs.configured == 'true'
         working-directory: worker
