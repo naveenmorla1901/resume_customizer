@@ -144,12 +144,15 @@ function authorized(request, env) {
   if (!expected) {
     return { ok: false, status: 500, message: 'PDF_API_TOKEN is not configured on the Worker.' };
   }
+  // Authorization: Bearer <token>, or X-Auth-Token: <token> (the header
+  // Claude's custom connector form offers without special approval).
   const header = request.headers.get('Authorization') || '';
   const match = /^Bearer\s+(.+)$/i.exec(header);
-  if (!match) {
+  const altToken = String(request.headers.get('X-Auth-Token') || '').replace(/^Bearer\s+/i, '');
+  if (!match && !altToken.trim()) {
     return { ok: false, status: 401, message: 'Missing bearer token.' };
   }
-  const provided = match[1].trim();
+  const provided = (match ? match[1] : altToken).trim();
   if (provided.length !== expected.length) {
     return { ok: false, status: 401, message: 'Invalid bearer token.' };
   }
