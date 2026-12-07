@@ -19,6 +19,12 @@ const HEALTH_ROUTE = '/health';
 const MCP_ROUTE = '/mcp';
 const HISTORY_ROUTE = '/history';
 const FETCH_JD_ROUTE = '/fetch-jd';
+// Backup account: the same Worker deployed to a second Cloudflare account
+// renders PDFs when this account's daily browser time is used up.
+const RENDER_ROUTE = '/render';
+const BROWSER_STATUS_ROUTE = '/browser-status';
+const MAX_RENDER_BODY_BYTES = 256 * 1024;
+const BACKUP_TIMEOUT_MS = 150_000;
 const FILE_ROUTE_PREFIX = '/files/';
 const FILE_TTL_SECONDS = 60 * 60;
 const HISTORY_PREFIX = 'history:';
@@ -930,6 +936,106 @@ async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company
   }
 }
 
+/**
+ * Render on this account's browser first; when Cloudflare refuses a browser
+ * here (daily time used up or rate limit) and a backup Worker is set
+ * (BACKUP_RENDER_URL), render the same resume on the backup account.
+ */
+async function renderPdf(env, args) {
+  try {
+    return await generatePdf(env, args);
+  } catch (error) {
+    const backupUrl = String(env.BACKUP_RENDER_URL || '').trim().replace(/\/+$/, '');
+    if (Number(error?.status) !== 429 || !backupUrl) throw error;
+    try {
+      return await renderOnBackup(env, backupUrl, args);
+    } catch (backupError) {
+      const combined = new Error(`${error.message} Backup account also failed: ${backupError?.message || backupError}`);
+      combined.status = Number(backupError?.status) === 429 ? 429 : 502;
+      throw combined;
+    }
+  }
+}
+
+async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, jobTitle }) {
+  const response = await fetch(`${backupUrl}${RENDER_ROUTE}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${env.PDF_API_TOKEN}`,
+    },
+    body: JSON.stringify({ master, jd, ai, pages, company, jobTitle }),
+    signal: AbortSignal.timeout(BACKUP_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try { message = (await response.json())?.error?.message || message; } catch { /* not JSON */ }
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  let meta = {};
+  try { meta = JSON.parse(decodeURIComponent(response.headers.get('X-Resume-Meta') || '%7B%7D')); } catch { /* keep {} */ }
+  meta.account = 'backup';
+  return { pdf: new Uint8Array(await response.arrayBuffer()), meta };
+}
+
+/** Backup side: render a resume sent by the main Worker (no history, no storage). */
+async function handleRender(request, env) {
+  const auth = authorized(request, env);
+  if (!auth.ok) return apiError(auth.message, auth.status);
+  if (request.method !== 'POST') return apiError('Method not allowed. Use POST.', 405);
+  const parsed = await readJsonBody(request, MAX_RENDER_BODY_BYTES);
+  if (parsed.error) return apiError(parsed.error, parsed.status);
+  const { master, jd, ai, pages, company, jobTitle } = parsed.body || {};
+  if (!isMaster(master)) return apiError('master is missing or invalid.', 400);
+  if (typeof jd !== 'string' || jd.trim().length < MIN_JD_CHARS) return apiError('jd is missing.', 400);
+  try {
+    const { pdf, meta } = await generatePdf(env, {
+      master,
+      jd: jd.slice(0, MAX_JD_CHARS + 200),
+      ai: Boolean(ai),
+      pages,
+      company: String(company || '').slice(0, 80),
+      jobTitle: String(jobTitle || '').slice(0, 120),
+    });
+    return new Response(pdf, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Cache-Control': 'no-store',
+        'X-Resume-Meta': encodeURIComponent(JSON.stringify(meta)),
+      },
+    });
+  } catch (error) {
+    const status = Number(error?.status);
+    return apiError(error?.message || 'unknown error', status >= 400 && status < 500 ? status : 502);
+  }
+}
+
+async function handleBrowserStatus(request, env) {
+  const auth = authorized(request, env);
+  if (!auth.ok) return apiError(auth.message, auth.status);
+  return new Response(JSON.stringify(await browserStatus(env)), {
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
+
+async function backupBrowserStatus(env) {
+  const backupUrl = String(env.BACKUP_RENDER_URL || '').trim().replace(/\/+$/, '');
+  if (!backupUrl) return null;
+  try {
+    const response = await fetch(`${backupUrl}${BROWSER_STATUS_ROUTE}`, {
+      headers: { Authorization: `Bearer ${env.PDF_API_TOKEN}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return { error: `HTTP ${response.status}` };
+    return await response.json();
+  } catch (error) {
+    return { error: String(error?.message || error).slice(0, 200) };
+  }
+}
+
 async function handleMaster(request, env) {
   const auth = authorized(request, env);
   if (!auth.ok) return apiError(auth.message, auth.status);
@@ -1022,7 +1128,7 @@ function createResumeMcpServer(env, baseUrl) {
         company: safeCompany,
         jobTitle: safeTitle,
       });
-      const { pdf, meta } = await generatePdf(env, { master, jd, ai: useAi, pages, company: safeCompany, jobTitle: safeTitle });
+      const { pdf, meta } = await renderPdf(env, { master, jd, ai: useAi, pages, company: safeCompany, jobTitle: safeTitle });
       const id = await storePdf(env, pdf, name);
       const url = id ? `${baseUrl}${FILE_ROUTE_PREFIX}${id}` : null;
       await recordHistory(env, {
@@ -1048,6 +1154,7 @@ function createResumeMcpServer(env, baseUrl) {
           : 'Temporary file storage is unavailable. Use POST /tailor.pdf to download the PDF directly.',
         `Length: ${meta.pages === 1 ? 'one page' : 'two pages'}${pages && pages !== 'auto' ? ' (requested)' : ' (chosen from the job description)'}.`,
         'The PDF keeps clickable project links and the "Private project" label for MS-FTAE.',
+        meta.account === 'backup' ? 'Rendered on the backup Cloudflare account (the main account’s daily browser time is used up).' : '',
       ].filter(Boolean);
       const content = [{ type: 'text', text: lines.join('\n') }];
       if (url) {
@@ -1089,6 +1196,8 @@ function createResumeMcpServer(env, baseUrl) {
       deepSeekConfigured: Boolean(env.DEEPSEEK_API_KEY),
       masterStored: Boolean(await loadStoredMaster(env)),
       browser: await browserStatus(env),
+      backupConfigured: Boolean(env.BACKUP_RENDER_URL),
+      backupBrowser: await backupBrowserStatus(env),
     };
     return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }] };
   });
@@ -1183,7 +1292,7 @@ async function handleTailorPdf(request, env) {
       company,
       jobTitle,
     });
-    const { pdf, meta } = await generatePdf(env, { master, jd, ai, pages: body.pages, company, jobTitle });
+    const { pdf, meta } = await renderPdf(env, { master, jd, ai, pages: body.pages, company, jobTitle });
     const id = await storePdf(env, pdf, filename);
     await recordHistory(env, {
       status: 'ok',
@@ -1315,6 +1424,8 @@ export default {
     if (url.pathname === MCP_ROUTE) return handleMcp(request, env, ctx);
     if (url.pathname === HISTORY_ROUTE) return handleHistory(request, env);
     if (url.pathname === FETCH_JD_ROUTE) return handleFetchJd(request, env);
+    if (url.pathname === RENDER_ROUTE) return handleRender(request, env);
+    if (url.pathname === BROWSER_STATUS_ROUTE) return handleBrowserStatus(request, env);
     if (url.pathname.startsWith(FILE_ROUTE_PREFIX)) {
       return handleFile(request, env, url.pathname.slice(FILE_ROUTE_PREFIX.length));
     }

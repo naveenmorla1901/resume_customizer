@@ -101,6 +101,42 @@ jobs:
           export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
           npx --yes wrangler@4 deploy --config "$WRANGLER_CONFIG"
 
+      - name: Deploy backup PDF Worker to the second account
+        # The same Worker on a second Cloudflare account renders PDFs when the
+        # main account's daily browser time is used up. Skipped until the
+        # CLOUDFLARE_API_TOKEN_2 and CLOUDFLARE_ACCOUNT_ID_2 secrets exist.
+        if: steps.config.outputs.configured == 'true'
+        working-directory: worker
+        env:
+          CF_TOKEN_2: ${{ secrets.CLOUDFLARE_API_TOKEN_2 }}
+          CF_ACCOUNT_2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID_2 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PDF_API_TOKEN: ${{ secrets.PDF_API_TOKEN }}
+          WRANGLER_CONFIG: ${{ steps.kv.outputs.config || 'wrangler.toml' }}
+        run: |
+          CF_TOKEN_2="$(printf '%s' "$CF_TOKEN_2" | tr -d '[:space:]')"
+          CF_ACCOUNT_2="$(printf '%s' "$CF_ACCOUNT_2" | tr -d '[:space:]')"
+          PDF_API_TOKEN="$(printf '%s' "$PDF_API_TOKEN" | tr -d '[:space:]')"
+          if [ -z "$CF_TOKEN_2" ] || [ -z "$CF_ACCOUNT_2" ] || [ -z "$PDF_API_TOKEN" ]; then
+            echo "::notice::Backup account not set up (needs CLOUDFLARE_API_TOKEN_2, CLOUDFLARE_ACCOUNT_ID_2 and PDF_API_TOKEN)."
+            exit 0
+          fi
+          sed 's/^name = .*/name = "resume-pdf-backup"/' wrangler.toml > wrangler.backup.toml
+          CLOUDFLARE_API_TOKEN="$CF_TOKEN_2" CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_2"             npx --yes wrangler@4 deploy --config wrangler.backup.toml
+          printf '%s' "$PDF_API_TOKEN" | CLOUDFLARE_API_TOKEN="$CF_TOKEN_2" CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_2"             npx --yes wrangler@4 secret put PDF_API_TOKEN --config wrangler.backup.toml
+          SUB="$(curl -sS -H "Authorization: Bearer $CF_TOKEN_2"             "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_2/workers/subdomain" | jq -r '.result.subdomain // empty')"
+          if [ -z "$SUB" ]; then
+            echo "::error::The second account has no workers.dev subdomain. Open Workers & Pages there once to create it, then re-run this workflow."
+            exit 1
+          fi
+          BACKUP_URL="https://resume-pdf-backup.$SUB.workers.dev"
+          echo "Backup Worker: $BACKUP_URL"
+          CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          printf '%s' "$BACKUP_URL" | npx --yes wrangler@4 secret put BACKUP_RENDER_URL --config "$WRANGLER_CONFIG"
+
       - name: Store DeepSeek key as a Worker secret
         if: steps.config.outputs.configured == 'true'
         working-directory: worker
