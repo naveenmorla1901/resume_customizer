@@ -106,6 +106,8 @@ jobs:
         # main account's daily browser time is used up. Skipped until the
         # CLOUDFLARE_API_TOKEN_2 and CLOUDFLARE_ACCOUNT_ID_2 secrets exist.
         if: steps.config.outputs.configured == 'true'
+        # A backup problem must not stop the main Worker's secrets and master.
+        continue-on-error: true
         working-directory: worker
         env:
           CF_TOKEN_2: ${{ secrets.CLOUDFLARE_API_TOKEN_2 }}
