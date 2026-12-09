@@ -12,6 +12,7 @@
  * those postings screen on current enrollment.
  */
 import { analyzeJd } from './ats.js';
+import { TAXONOMY } from './taxonomy.js';
 import { emphasizeSummaryText } from './emphasis.js';
 import { cleanRoleTitle, educationList, normalizeText, unique } from './util.js';
 import { buildLocalSummary, shrinkSummary } from './tailor.js';
@@ -173,6 +174,138 @@ export function cleanSummaryOpening(summary = '', format = null) {
  * one, add the local summary's evidence sentences (skills, latest-role
  * results) that are not already covered.
  */
+function summaryCandidates(master = {}, report = null) {
+  const split = (text) => normalizeText(text).split(/(?<=[.!?])\s+(?=[A-Z*])/);
+  const masterSentences = split(master.summary || '');
+  const trackRecord = masterSentences[0]?.match(/\bexperience\s+(building\b.+)$/i)?.[1];
+  return [
+    ...(trackRecord ? [`Track record of ${trackRecord}`] : []),
+    ...masterSentences.slice(1),
+    ...(report?.matched ? split(buildLocalSummary(master, report)).slice(1) : []),
+    ...impactSentences(master),
+  ];
+}
+
+// "…, improving lead time forecasting accuracy by 18% and …": the result
+// clause of a real bullet, up to its number.
+const RESULT_RE = /\b(improving|increasing|reducing|cutting|boosting|accelerating|raising|saving)\s+((?:(?!\band\b|\bwhile\b)[^,.;])*?\bby\s+\d[\d,.]*\s*(?:%|X\b|\+\s*hours\b[^,.;]*)?)/i;
+
+/** "Proven impact includes …" from the master's own metrics, 1-3 results. */
+function impactSentences(master = {}) {
+  const clauses = [];
+  for (const role of master.experience || []) {
+    for (const bullet of role.bullets || []) {
+      const match = RESULT_RE.exec(String(bullet).replace(/\*\*/g, ''));
+      if (!match || !/%|X\b|hours/.test(match[0])) continue;
+      const clause = normalizeText(`${match[1].toLowerCase()} ${match[2]}`);
+      if (clause.length < 22 || clause.length > 75 || clauses.includes(clause)) continue;
+      clauses.push(clause);
+    }
+  }
+  const out = [];
+  const say = (items) => out.push(`Proven impact includes ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}` : items.join(' and ')}.`);
+  clauses.forEach((a, i) => {
+    say([a]);
+    clauses.slice(i + 1).forEach((b, j) => {
+      say([a, b]);
+      clauses.slice(i + j + 2).forEach((c) => say([a, b, c]));
+    });
+  });
+  return out;
+}
+
+const UMBRELLA_TERMS = /^(?:machine learning|deep learning|data science|artificial intelligence|ai|generative ai|genai|llms?|nlp)$/i;
+
+/**
+ * Shorten the tool lists before any sentence goes: umbrella labels first
+ * (the opening line already says ML / GenAI), then the end of the list.
+ */
+function trimSkillLists(summary, max, minItems = 5) {
+  const re = /\b(Deep expertise in|Hands-on experience with) ([^.]+(?:\.[a-z]+[^.]*)*)\./;
+  let value = summary;
+  for (let guard = 0; guard < 8 && value.length > max; guard += 1) {
+    const match = re.exec(value);
+    if (!match) break;
+    const [list, tail = ''] = match[2].split(/(?=,\s*plus hands-on)/);
+    const items = list.split(/,\s+(?:and\s+)?|\s+and\s+/).filter(Boolean);
+    if (items.length <= minItems) break;
+    const umbrella = items.findIndex((item) => UMBRELLA_TERMS.test(item.replace(/\*\*/g, '')));
+    items.splice(umbrella >= 0 ? umbrella : items.length - 1, 1);
+    const joined = `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`;
+    value = value.replace(match[0], `${match[1]} ${joined}${tail}.`);
+  }
+  return value;
+}
+
+function fitsSummary(value, sentence, companies) {
+  const lower = value.toLowerCase();
+  if (/^(?:Targeting|Core strengths|Hands-on experience|Working knowledge)\b/i.test(sentence)) return false;
+  if (/^Deep expertise\b/i.test(sentence) && /\bexpertise\b/.test(lower)) return false;
+  if (/^Most recently\b/i.test(sentence) && /\bmost recently\b/.test(lower)) return false;
+  if (/^Track record\b/i.test(sentence) && /\btrack record\b|\bacross (?:manufacturing|legal)/.test(lower)) return false;
+  if (companies.some((name) => sentence.includes(name))) return false;
+  if (/^Proven impact\b/.test(sentence) && /\bproven impact\b|\d+%/.test(lower)) return false;
+  // A sentence that mostly restates the summary reads as padding.
+  return !value.split(/(?<=[.!?])\s+(?=[A-Z*])/).some((existing) => overlap(existing, sentence) >= 0.6);
+}
+
+// Characters per summary line: one page Times 10pt, two pages Calibri 10pt,
+// across the 7.5" text width.
+export const SUMMARY_LINE_CHARS = { 1: 128, 2: 124 };
+
+/**
+ * Make the summary end on a full line: 2-3 full lines on one page, 4 on
+ * two. A last line under two-thirds full reads as a stray word; add the
+ * sentence that fills it best, or, failing that, drop a low-value sentence
+ * so the line above is the last.
+ */
+export function fillSummaryLines(summary = '', { pages = 1, master = {}, report = null, companies = [], reserve = 0 } = {}) {
+  const line = SUMMARY_LINE_CHARS[pages === 1 ? 1 : 2];
+  const [minLines, maxLines] = pages === 1 ? [2, 3] : [4, 4];
+  const max = maxLines * line - 6 - reserve;
+  let value = normalizeText(summary);
+  if (value.length > max) value = trimSkillLists(value, max);
+  if (value.length > max) value = shrinkSummary(value, max);
+  // A list trimmed down to one tool reads as an afterthought; the tool is in
+  // Skills and the bullets already, so a fuller sentence takes its place.
+  value = normalizeText(value.replace(/(?<=[.!?]\s)Hands-on experience with (?:(?!,| and |\. ).)+\.(?=\s|$)/, ''));
+  const lines = (length) => Math.ceil((length + reserve) / line);
+  const fill = (length) => {
+    const rest = (length + reserve) % line;
+    return rest === 0 ? 1 : rest / line;
+  };
+  const pool = summaryCandidates(master, report);
+  for (let round = 0; round < 3; round += 1) {
+    const short = lines(value.length) < minLines;
+    if (!short && fill(value.length) >= 0.66) break;
+    let best = null;
+    for (const sentence of pool) {
+      if (value.includes(sentence) || !fitsSummary(value, sentence, companies)) continue;
+      const length = value.length + 1 + sentence.length;
+      if (length > max) continue;
+      const score = (lines(length) >= minLines ? 1 : 0) + fill(length);
+      if (!best || score > best.score) best = { sentence, score };
+    }
+    if (!best) break;
+    value = `${value} ${best.sentence}`;
+  }
+  // Still one or two words on the last line: a short closing sentence fills it
+  // when the longer ones do not fit.
+  if (fill(value.length) < 0.34 && !/\bproven impact\b|\d+%/i.test(value)) {
+    const closers = impactSentences(master)
+      .map((sentence) => sentence.replace(/^Proven impact includes improving /, 'Improved ').replace(/ and improving .*$/, '.').replace(/\.\.$/, '.'))
+      .filter((sentence) => value.length + 1 + sentence.length <= max && !companies.some((name) => sentence.includes(name)))
+      .sort((x, y) => y.length - x.length);
+    if (closers.length) value = `${value} ${closers[0]}`;
+  }
+  const count = lines(value.length);
+  if (count > minLines && fill(value.length) < 0.34) {
+    const shorter = shrinkSummary(value, (count - 1) * line - 6 - reserve);
+    if (shorter.length >= 200) value = shorter;
+  }
+  return value;
+}
+
 export function extendSummary(summary = '', master = {}, report = null, companies = []) {
   let value = normalizeText(summary);
   if (value.length >= TWO_PAGE_SUMMARY_MIN || !report) return value;
@@ -331,11 +464,61 @@ export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE
   const ranked = groups
     .filter((g) => !keepFirst.includes(g))
     .sort((a, b) => b.hits - a.hits || a.index - b.index);
-  return [...keepFirst, ...ranked]
-    .filter((g) => g.items.length)
-    .slice(0, maxGroups)
-    .sort((a, b) => a.index - b.index)
+  // Additional Skills is kept but always printed last.
+  const order = (g) => (g.label === 'Additional Skills' ? Infinity : g.index);
+  const filled = [...keepFirst, ...ranked].filter((g) => g.items.length);
+  const kept = filled.slice(0, maxGroups);
+  // A dropped row can hold tools the job asks for (PostgreSQL in Databases).
+  // Those move to Additional Skills so the page still names them.
+  const covered = (term) => kept.some((g) => g.items.some((item) => term.re.test(String(item))));
+  const rescued = [];
+  for (const term of terms.filter((t) => !covered(t)).sort((a, b) => b.weight - a.weight)) {
+    if (rescued.length >= 5) break;
+    if (rescued.some((item) => term.re.test(item))) continue;
+    const item = filled.slice(maxGroups).flatMap((g) => g.items).find((value) => term.re.test(String(value)));
+    if (item) rescued.push(String(item));
+  }
+  if (rescued.length) {
+    const extra = kept.find((g) => g.label === 'Additional Skills');
+    if (extra) extra.items = [...extra.items, ...rescued];
+    else kept.push({ label: 'Additional Skills', items: rescued, index: Infinity });
+  }
+  return kept
+    .sort((a, b) => order(a) - order(b))
     .map(({ label, items }) => ({ label, items }));
+}
+
+/**
+ * DeepSeek sometimes lists platforms and BI tools under "AI & ML". Move each
+ * one to the group it has in the master resume (or Additional Skills for BI
+ * tools), and drop it when that group already lists it.
+ */
+export function regroupSkills(skills = [], master = {}) {
+  const key = (value) => String(value).trim().toLowerCase();
+  const home = new Map();
+  (master.skills || []).forEach((group) => (group.items || []).forEach((item) => {
+    if (!home.has(key(item))) home.set(key(item), group.label);
+  }));
+  const groups = skills.map((group) => ({ ...group, items: [...(group.items || [])] }));
+  const source = groups.find((group) => key(group.label) === 'ai & ml');
+  if (!source) return skills;
+  source.items = source.items.filter((item) => {
+    const term = TAXONOMY.find((entry) => key(entry.name) === key(item));
+    let label = home.get(key(item));
+    if (!label && term?.category === 'BI & Visualization') label = 'Additional Skills';
+    if (!label || label === source.label) return true;
+    const elsewhere = groups.some((group) => group !== source && group.items.some((other) => key(other) === key(item)));
+    if (elsewhere) return false;
+    let target = groups.find((group) => key(group.label) === key(label));
+    if (!target && label === 'Additional Skills') {
+      target = { label, items: [] };
+      groups.push(target);
+    }
+    if (!target) return true;
+    target.items.unshift(item);
+    return false;
+  });
+  return groups.filter((group) => group.items.length);
 }
 
 /**
@@ -365,7 +548,7 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
   if (deduped) {
     next.notes.push(`Moved ${deduped} latest-role bullet${deduped === 1 ? '' : 's'} that repeated a job-description bullet or metric ${format.pages === 1 ? 'off the page' : 'to the end of the role'}.`);
   }
-  const ensured = ensureJdSkills(plan.skills || [], master, keywords);
+  const ensured = ensureJdSkills(regroupSkills(plan.skills || [], master), master, keywords);
   next.skills = ensured.skills;
   if (ensured.added.length) {
     next.notes.push(`Kept ${ensured.added.join(', ')} in Skills because the job asks for ${ensured.added.length === 1 ? 'it' : 'them'} and your master resume has ${ensured.added.length === 1 ? 'it' : 'them'}.`);
@@ -423,10 +606,18 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
   const enrollment = enrollmentSentence(master, format);
   if (enrollment) {
     const budget = (format.pages === 1 ? ONE_PAGE_SUMMARY_CHARS : TWO_PAGE_SUMMARY_MAX) - enrollment.length - 1;
-    summary = `${trimSummary(summary, Math.max(220, budget))} ${enrollment}`;
+    summary = trimSummary(summary, Math.max(220, budget));
   } else if (format.pages === 1) {
     summary = trimSummary(summary, ONE_PAGE_SUMMARY_CHARS);
   }
+  summary = fillSummaryLines(summary, {
+    pages: format.pages,
+    master,
+    report,
+    companies,
+    reserve: enrollment ? enrollment.length + 1 : 0,
+  });
+  if (enrollment) summary = `${summary} ${enrollment}`;
   next.summary = emphasizeSummaryText(summary, keywords, format.pages === 1 ? 4 : 5);
   next.notes.unshift(describeDecision(format));
   return next;

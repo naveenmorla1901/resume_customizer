@@ -943,7 +943,9 @@ async function tailorResume() {
 
     updateLoading(format.pages === 1 ? 'Fitting the resume to one Letter page…' : 'Fitting the resume to two Letter pages…');
     await nextFrame();
-    const fit = fitPlan(state.master, nextPlan, $('measure-stage'));
+    // Measure with the real font: fallback widths would move the page breaks.
+    await Promise.all(['10pt Carlito', 'bold 10pt Carlito'].map((font) => document.fonts?.load(font))).catch(() => {});
+    const fit = fitPlan(state.master, emphasizePlan(nextPlan, baseReport), $('measure-stage'));
     const fittedPlan = attachFitInfo(fit.plan, fit);
 
     state.plan = fittedPlan;

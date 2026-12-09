@@ -75,10 +75,29 @@ export function migrateMaster(master) {
   return { ...master, education: list, meta: { ...(master.meta || {}), migrations: [...done, 'campbellsville-msds'] } };
 }
 
+// Project bullets reworded after a master was saved: three projects opened
+// with the same sentence, and one reported a null result.
+const OLD_PROJECT_BULLETS = /^Applied (?:\*\*)?data modeling(?:\*\*)? to design\b|\bdocumented that the model\b/i;
+
+/** Replace an outdated library bullet in a saved master with the current one. */
+export function refreshProjectBullets(master) {
+  let changed = false;
+  const projects = (master?.projects || []).map((project) => {
+    const current = STARTER_MASTER.projects.find((item) => item.id === project.id)?.bullets || [];
+    const bullets = (project.bullets || []).map((bullet, index) => {
+      if (!OLD_PROJECT_BULLETS.test(bullet) || !current[index] || current.length !== project.bullets.length) return bullet;
+      changed = true;
+      return current[index];
+    });
+    return { ...project, bullets };
+  });
+  return changed ? { ...master, projects } : master;
+}
+
 export function loadMaster() {
   const saved = read(KEYS.master, null);
   if (saved && Array.isArray(saved.experience) && saved.experience.length) {
-    const migrated = migrateMaster(saved);
+    const migrated = refreshProjectBullets(migrateMaster(saved));
     if (migrated !== saved) write(KEYS.master, migrated);
     return migrated;
   }

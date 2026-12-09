@@ -80,7 +80,9 @@ export function varyOpeningVerbs(bullets = []) {
       seen.add(verb);
       return bullet;
     }
-    const swap = (VERB_ALTERNATIVES[verb] || []).find((option) => !used.has(option.toLowerCase().split(' ')[0]));
+    // Tests are designed or run, never "architected" or "built".
+    const isTest = verb === 'designed' && /^[^,.]{0,50}\b(?:tests?|experiments?)\b/i.test(String(bullet).replace(/\*\*/g, ''));
+    const swap = (isTest ? ['Planned', 'Ran'] : VERB_ALTERNATIVES[verb] || []).find((option) => !used.has(option.toLowerCase().split(' ')[0]));
     if (!swap) return bullet;
     used.add(swap.toLowerCase().split(' ')[0]);
     seen.add(swap.toLowerCase().split(' ')[0]);
@@ -104,9 +106,27 @@ export function isVanityBullet(bullet) {
 /** Project bullets in the master's order, without vanity counts. */
 export function tidyProjectBullets(bullets = [], masterBullets = []) {
   const order = masterBullets.map(plain);
+  // A bullet that gained the job's tools ("… using Kafka.") keeps its place:
+  // it is matched to the master bullet it shares the longest opening with.
+  const shared = (a, b) => {
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+    return i;
+  };
   const position = (bullet) => {
-    const index = order.indexOf(plain(bullet));
-    return index < 0 ? order.length : index;
+    const text = plain(bullet);
+    const exact = order.indexOf(text);
+    if (exact >= 0) return exact;
+    let best = -1;
+    let bestLength = 24;
+    order.forEach((source, index) => {
+      const length = shared(source, text);
+      if (length > bestLength) {
+        best = index;
+        bestLength = length;
+      }
+    });
+    return best < 0 ? order.length : best;
   };
   const kept = bullets.filter((bullet) => !isVanityBullet(bullet));
   const list = kept.length ? kept : bullets;

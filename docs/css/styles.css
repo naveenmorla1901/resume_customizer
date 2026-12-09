@@ -54,7 +54,7 @@
   --resume-font: "Times New Roman", "Liberation Serif", Tinos, Times, serif;
   /* Two-page resumes use Arial; Liberation Sans and Arimo have the same
      metrics, so the Worker's headless Chrome breaks lines the same way. */
-  --resume-font-sans: Arial, "Liberation Sans", Arimo, Helvetica, sans-serif;
+  --resume-font-sans: Carlito, Calibri, "Liberation Sans", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -333,13 +333,19 @@ textarea::placeholder, input::placeholder { color: #98a2b3; }
   print-color-adjust: exact;
   -webkit-print-color-adjust: exact;
 }
-/* Arial runs wider than Times New Roman; at 9.5pt on a 10.8pt line it fits the
-   same content per page as Times at 10pt, so two-page breaks do not move. */
+/* Two pages: Calibri 10pt (Carlito where Calibri is missing; same widths)
+   with more space between lines, bullets and sections than one page. */
 .resume-page:not(.one-page) {
   font-family: var(--resume-font-sans);
-  font-size: 9.5pt;
-  line-height: calc(10.8pt + var(--fill-line, 0pt));
+  --line: 12pt;
+  font-size: 10pt;
+  line-height: calc(var(--line) + var(--fill-line, 0pt));
 }
+.resume-page:not(.one-page) :is(.resume-contact, .section-title, .job-title, .project-title) { line-height: calc(var(--line) + var(--fill-line, 0pt)); }
+.resume-page:not(.one-page) .section-title { font-size: 11pt; margin-top: calc(8pt + var(--fill-gap, 0pt)); margin-bottom: calc(1.5pt + var(--fill-small, 0pt)); }
+.resume-page:not(.one-page) .section-title-first { margin-top: 0; }
+.resume-page:not(.one-page) :is(.job-title, .project-title) { margin-top: calc(6pt + var(--fill-gap, 0pt)); margin-bottom: calc(1pt + var(--fill-small, 0pt)); }
+.resume-page:not(.one-page) :is(.resume-bullet, .skill-group) { margin: calc(.8pt + var(--fill-small, 0pt)) 0; }
 /* Plain one-column style: black text, no colored or underlined links, no
    rules under headings, bold only for the name, headings, and titles. */
 .page-inner { height: 100%; overflow: visible; }

@@ -456,7 +456,8 @@ function buildPrompt(master, jd, report, settings = {}, format = null) {
     layout_budget: onePage
       ? {
           pages: 1,
-          summary_max_chars: 360,
+          summary_min_chars: 330,
+          summary_max_chars: 375,
           summary_years_claim: '4+',
           roles_shown: 3,
           latest_role_bullets: 2,
@@ -470,8 +471,8 @@ function buildPrompt(master, jd, report, settings = {}, format = null) {
         }
       : {
           pages: 2,
-          summary_min_chars: 540,
-          summary_max_chars: 720,
+          summary_min_chars: 490,
+          summary_max_chars: 530,
           summary_years_claim: '5+',
           latest_role_bullets: (master.experience?.[0]?.bullets || []).length,
           other_role_bullets_max: 5,
@@ -487,7 +488,7 @@ ONE-PAGE FORMAT (layout_budget.pages is 1):
 - Latest role: return 2 of its own bullets under "bullets" (the 2-3 jd_bullets go above them).
 - Second and third roles: return the 3 and 2 most relevant bullets under "bullets", condensed to <= 210 characters each. Keep that role's exact metrics, tools, and outcomes; drop filler words, not facts.
 - Choose 2-3 projects with at most 2 bullets each, and 4-5 skill groups with the job's tools first.
-- The summary is 2-3 sentences, <= 360 characters.`
+- The summary is 3 full lines: 3 sentences, 330-375 characters.`
     : '';
   const rewriteRule = allowRewrite
     ? `- You MAY reword the summary and the most recent role (the first experience entry) so they use the job's vocabulary. Reword without changing meaning: keep every metric, employer, date, responsibility, tool, and outcome. Use only tools and facts that appear in that same latest role. Return exactly the same number of latest-role bullets as the source, under "bullets" instead of "keep". If you are unsure, use "keep" and leave the bullets unchanged.`
@@ -514,15 +515,17 @@ HARD RULES:
 - The project library may contain more than four projects. Select ${projectCount} projects from it, ordered most relevant first. Use only project ids that exist in master_resume.projects; never invent a project.
 - For older roles, keep the strongest 3-5 bullets, ordered by relevance to the job.
 - Keep 2-3 bullets per selected project, ordered by relevance.
-- Keep 6-8 skill groups. Put JD-relevant existing skills first. Remove tools that are clearly unrelated, but never add a tool that is not already in the master resume.
-- ${onePage ? 'The summary must be 2-3 sentences (<= 360 characters)' : 'The summary must be 4-5 sentences, 540-720 characters (4-5 lines): title and years, the strongest real results with metrics, the top required skills, and the domains'}, mirror the target title honestly, and mention only facts and tools that exist in the master resume. Lead with the most recent role's JD-relevant, real work. Name the target title and 2-3 focus areas from focus_areas.supported_by_resume, even when the evidence comes from projects or older roles. Never claim a focus area from not_supported_by_resume. Drop junior-level words (Junior, Jr., Entry-Level, Associate, Intern, level I) from the title; the candidate has ${onePage ? '4+' : '5+'} years of experience.
+- Keep 6-8 skill groups. Put JD-relevant existing skills first. Remove tools that are clearly unrelated. Use only tools from the master resume and never list one twice; the app adds the job's missing tools itself.
+- ${onePage ? 'The summary must be 3 sentences, 330-375 characters (3 full lines)' : 'The summary must be 3-4 sentences, 490-530 characters (4 full lines): title and years, the strongest real results with metrics, the top required skills, and the domains'}, mirror the target title honestly, and mention only facts and tools that exist in the master resume. Lead with the most recent role's JD-relevant, real work. Name the target title and 2-3 focus areas from focus_areas.supported_by_resume, even when the evidence comes from projects or older roles. Never claim a focus area from not_supported_by_resume. Drop junior-level words (Junior, Jr., Entry-Level, Associate, Intern, level I) from the title; the candidate has ${onePage ? '4+' : '5+'} years of experience.
 - When the target role is a domain pivot, frame the summary around transferable evidence (for example forecasting, predictive maintenance, reliability, real-time monitoring, or operational dashboards) and do not pretend the candidate has domain experience that the master does not contain.
 - Prioritize the job's required/must-have terms over preferred terms.
-- Be honest about gaps. Never add a missing keyword such as TypeScript, AWS, or SQL unless it already appears in the master resume.
+- Outside the skills groups${wantJdBullets ? ' and jd_bullets' : ''}, do not add a missing tool yourself; the app places those.
+- In jd_bullets, attach each job tool only to work it is really used for: languages (C++, C#, Java) to services, APIs, or automation; web frameworks to dashboards and internal tools; databases to queries, schemas, and storage; Spark, Kafka, Airflow to data pipelines; ML libraries to models. Never write that a forecasting model was built with C# or C++.
+- Every summary sentence says something new. Name a tool or a kind of work once; list at most 5 tools in one sentence and 9 in the whole summary.
 - Write every new or reworded bullet with the XYZ formula: "Accomplished [X, the outcome] as measured by [Y, a metric that already exists in that role] by doing [Z, the method or tool]". Lead with a strong past-tense action verb. If the role has no metric for that work, state the concrete scope (data, users, stakeholders) instead of inventing a number.
 - Never name the hiring company, its products, or its internal systems anywhere in the resume (for example, for a Zoom posting never write "Zoom serving stack"). The candidate never worked there; describe the equivalent work at the candidate's own employer instead.
 - Open the summary with the plain role title: no level numbers or codes (write "Data Scientist", not "Data Scientist II" or "Data Scientist 2"), and no page text such as "page is loaded".${onePage ? ' On one page also drop Senior, Staff, Principal, or Lead from the title.' : ''}
-- No repetition: every bullet in a role must describe different work. Do not reuse the same scale or metric (for example "50,000+ cases") in more than two bullets of one role, and never write a jd_bullet that restates a bullet you kept.
+- No repetition: every bullet in a role must describe different work. Do not reuse the same scale or metric (for example "50,000+ cases") in more than two bullets of one role, and never write a jd_bullet that restates a bullet you kept. Two bullets in a role must not open with the same verb or describe the same deliverable.
 - Every required JD tool or platform that the master resume already contains (for example AWS, Azure, Python, SQL) must appear in the skills groups, even in the one-page format.
 - In the summary, bold 3-5 of the job's REQUIRED skills or tools that the master resume really has, with **double asterisks**. Do not bold the opening title phrase or whole clauses.
 - Recruiters skim for about six seconds: put the job's exact title, its top 3 required skills, and the strongest real metric in the first two lines of the summary.

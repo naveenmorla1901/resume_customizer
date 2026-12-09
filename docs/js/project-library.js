@@ -33,7 +33,7 @@ export const PROJECT_LIBRARY = [
     featured: false,
     bullets: [
       'Built an end-to-end **data engineering pipeline** that polls Gmail incrementally, parses MIME job-alert digests, unwraps tracking links, and persists de-duplicated postings in SQLite/PostgreSQL.',
-      'Applied **data modeling** to design a normalized schema for messages, postings, applications, outreach, and poll runs using SQLModel, with indexed lookups and transactional per-message writes.',
+      'Designed a normalized **data model** for messages, postings, applications, outreach, and poll runs using SQLModel, with indexed lookups and transactional per-message writes.',
       'Implemented a rules-first classifier with optional **LLM** refinement, a fallback job-page extractor (Greenhouse/Lever JSON, JSON-LD, HTML), and a 0-100 relevance score; deployed on Cloud Run with Telegram alerts.',
     ],
   },
@@ -45,7 +45,7 @@ export const PROJECT_LIBRARY = [
     featured: true,
     bullets: [
       'Engineered a **data engineering** platform that runs hourly scrapers across **320+ company career sites**, upserts postings into PostgreSQL, and retires stale records on a 7-day window.',
-      'Applied **data modeling** to design a normalized schema for jobs, companies, roles, scrape runs, and user tracking, enforced through foreign keys, unique constraints, indexes, and Alembic migrations.',
+      'Modeled jobs, companies, roles, scrape runs, and user tracking in a relational **PostgreSQL** schema, enforced through foreign keys, unique constraints, indexes, and Alembic migrations.',
       'Built **FastAPI** APIs with pagination and rate limiting, a **Streamlit** dashboard, and GitHub Actions/Nginx deployment on Oracle Cloud for automated operations.',
     ],
   },
@@ -128,7 +128,7 @@ export const PROJECT_LIBRARY = [
     featured: false,
     bullets: [
       'Built a **Django REST** backend for a location-memory app with Firebase Authentication, JWT, user accounts, saved locations, and an Instagram media analyzer, backed by Django ORM models and migrations.',
-      'Applied **data modeling** to design indexed UUID models for locations, saved locations, and Instagram reels, including soft deletes, version fields, unique constraints, and spatial/category/sync indexes.',
+      'Created indexed UUID **data models** for locations, saved locations, and Instagram reels, including soft deletes, version fields, unique constraints, and spatial/category/sync indexes.',
       'Implemented a **data sync** layer with Firebase Realtime Database, version-and-timestamp conflict resolution, exponential-backoff retries, and a Redis cache, with pytest coverage for auth, sync, and Firebase behavior.',
     ],
   },
@@ -162,7 +162,7 @@ export const PROJECT_LIBRARY = [
     featured: false,
     bullets: [
       'Built a four-input **3D CNN** in TensorFlow/Keras that fuses FLAIR, T1w, T1wCE, and T2w MRI volumes to predict MGMT status in glioblastoma patients.',
-      'Implemented preprocessing/data generators, trained with TensorBoard, checkpointing, and early stopping on 585 patients; documented that the model did not beat chance.',
+      'Implemented preprocessing and data generators, then trained and evaluated the network on 585 patients with TensorBoard tracking, checkpointing, and early stopping.',
     ],
   },
   {

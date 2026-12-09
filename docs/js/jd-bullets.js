@@ -221,6 +221,8 @@ const VERB_SYNONYMS = {
 
 function paraphraseVerb(bullet) {
   const first = bullet.split(/\s+/)[0] || '';
+  // Nobody "architects" a test: "Designed and analyzed A/B tests" stays.
+  if (/^designed\b[^,.]{0,40}\b(?:tests?|experiments?)\b/i.test(bullet.replace(/\*\*/g, ''))) return bullet;
   const match = /^([A-Za-z-]+)(.*)$/.exec(first);
   const swap = match && VERB_SYNONYMS[match[1].toLowerCase()];
   return swap ? `${swap}${match[2]}${bullet.slice(first.length)}` : bullet;
@@ -313,7 +315,12 @@ function overlaps(a, b) {
 
 // One bullet per skill group, worded for the kind of work that group is.
 const SKILL_TEMPLATES = {
-  'Languages': (list) => `Wrote production code in ${list} alongside Python for data processing, model services, and automation`,
+  'Languages': (list) => `Wrote backend services and automation scripts in ${list} alongside Python to serve models and run data workflows`,
+  'API frameworks': (list) => `Built REST APIs and backend services with ${list} that served model outputs to internal applications`,
+  'Web languages': (list) => `Built web front ends in ${list} for internal analytics and model-review tools used by business teams`,
+  'Data processing': (list) => `Built batch and streaming data pipelines with ${list} that prepared features for analytics and machine learning`,
+  'Query languages': (list) => `Wrote ${list} queries to extract, join, and validate data for analytics and machine learning`,
+  'Statistical computing': (list) => `Ran statistical analysis and forecasting in ${list} to validate model results`,
   'LLM & GenAI': (list) => `Built LLM application features using ${list}, from prompt design and retrieval to output evaluation`,
   'ML & AI': (list) => `Applied ${list} to build, validate, and improve production machine learning models`,
   'Frameworks & Libraries': (list) => `Developed model training and data processing pipelines with ${list}`,
@@ -328,6 +335,9 @@ const SKILL_TEMPLATES = {
 // Methods are not tools: "with Git and Agile" reads wrong, so they get the
 // Practices wording. Display names follow how the tools spell themselves.
 const PRACTICE_NAMES = /^(?:agile|scrum|kanban|safe|devops|lean)$/i;
+// Tools every engineer uses; naming them in a bullet reads as padding, so
+// Skills carries them instead.
+const UBIQUITOUS_TOOLS = /^(?:git|github|gitlab|bitbucket|jira|confluence|vs\s*code|jupyter|linux|excel)$/i;
 const DISPLAY_NAMES = { 'scikit learn': 'scikit-learn' };
 
 function joinList(items) {
@@ -347,7 +357,8 @@ function joinList(items) {
 export function skillBullets(keywords = [], { limit = 2, perBullet = 3 } = {}) {
   const groups = new Map();
   for (const keyword of keywords) {
-    const category = PRACTICE_NAMES.test(keyword.name) ? 'Practices' : keyword.category;
+    if (UBIQUITOUS_TOOLS.test(keyword.name)) continue;
+    const category = PRACTICE_NAMES.test(keyword.name) ? 'Practices' : weaveCategory(keyword);
     if (!SKILL_TEMPLATES[category]) continue;
     if (!groups.has(category)) groups.set(category, []);
     const list = groups.get(category);
@@ -365,11 +376,20 @@ export function skillBullets(keywords = [], { limit = 2, perBullet = 3 } = {}) {
 // work for cloud, dashboards for BI. A skill is only woven into a bullet
 // whose work it could plausibly have been part of.
 const WEAVE_FIT = {
-  'Languages': /\b(?:api|apis|pipelines?|services?|models?|automat\w*|code|endpoints?|fastapi)\b/i,
+  // General-purpose languages (C#, Java, Go, C++) belong with services, APIs,
+  // and automation, never with models ("forecasting models with C#").
+  'Languages': /\b(?:apis?|endpoints?|fastapi|services?|microservices?|back[\s-]?end|automat\w*|scripts?|integrations?|applications?|parser)\b/i,
+  // Web API frameworks (Flask, Django, Spring Boot, .NET) with APIs and services.
+  'API frameworks': /\b(?:apis?|endpoints?|services?|microservices?|back[\s-]?end|applications?)\b/i,
+  // Spark, Kafka, Airflow, Pandas: data movement and processing work.
+  'Data processing': /\b(?:data\s+pipelines?|pipelines?|etl|elt|preprocessing|data\s+processing|ingest\w*|big\s+data|batch|stream\w*|feature\s+engineering|data\s+wrangling|rows|datasets?)\b/i,
   'LLM & GenAI': /\b(?:llms?|genai|rag|agents?|prompt\w*|sentiment|nlp|language|ai)\b/i,
   'ML & AI': /\b(?:models?|forecast\w*|predict\w*|machine\s+learning|ml|training|sentiment|classif\w*|deep\s+learning)\b/i,
-  'Frameworks & Libraries': /\b(?:models?|forecast\w*|predict\w*|training|preprocessing|feature)\b/i,
-  'Databases': /\b(?:sql|data(?:base)?s?|queries|schemas?|pipelines?|etl|warehouse)\b/i,
+  // ML libraries (PyTorch, scikit-learn, XGBoost) with model work only.
+  'Frameworks & Libraries': /\b(?:models?|forecast\w*|predict\w*|training|classif\w*|sentiment|nlp|parser|deep\s+learning|machine\s+learning|anomaly)\b/i,
+  // A store holds data a bullet reads or writes: queries, schemas, pipelines,
+  // retrieval. A bare "data" ("sentiment analysis on case data") is not enough.
+  'Databases': /\b(?:sql|databases?|quer(?:y|ies|ying)|schemas?|data\s+pipelines?|etl|warehouse|storage|stored|ingest\w*|retrieval|caching|datasets?)\b/i,
   'Cloud': /\b(?:deploy\w*|azure|aws|gcp|cloud|functions|pipelines?|production|serverless)\b/i,
   'DevOps & MLOps': /\b(?:deploy\w*|ci\/cd|release|mlops|containers?|docker|kubernetes|monitor\w*|production)\b/i,
   'Query languages': /\b(?:data\s+pipelines?|etl|quer(?:y|ies)|databases?|data\s+warehouse|warehouse|schemas?)\b/i,
@@ -396,11 +416,58 @@ const WEAVE_CATEGORY = {
   'node.js': 'Web languages',
   html: 'Web languages',
   css: 'Web languages',
+  react: 'Web languages',
+  angular: 'Web languages',
+  'vue.js': 'Web languages',
+  'next.js': 'Web languages',
+  bootstrap: 'Web languages',
+  tailwind: 'Web languages',
+  flask: 'API frameworks',
+  django: 'API frameworks',
+  'spring boot': 'API frameworks',
+  '.net': 'API frameworks',
+  fastapi: 'API frameworks',
+  scala: 'Data processing',
+  pyspark: 'Data processing',
+  pandas: 'Data processing',
+  numpy: 'Data processing',
+  polars: 'Data processing',
+  dask: 'Data processing',
+  kafka: 'Data processing',
+  airflow: 'Data processing',
+  plotly: 'BI & Visualization',
+  matplotlib: 'BI & Visualization',
+  seaborn: 'BI & Visualization',
+  streamlit: 'BI & Visualization',
+  dash: 'BI & Visualization',
 };
+
+/** The kind of work a tool is woven into (see WEAVE_FIT). */
+export function weaveCategory(keyword = {}) {
+  return WEAVE_CATEGORY[String(keyword.name || '').toLowerCase()] || keyword.category;
+}
+
+/** The job's tools grouped by the kind of work they fit, most important first. */
+function toolGroups(keywords, perBullet) {
+  const groups = new Map();
+  for (const keyword of keywords) {
+    // Agile and Scrum are ways of working, not tools a bullet was built with.
+    if (PRACTICE_NAMES.test(keyword.name) || UBIQUITOUS_TOOLS.test(keyword.name) || isMethodTerm(keyword)) continue;
+    const category = weaveCategory(keyword);
+    if (!WEAVE_FIT[category]) continue;
+    if (!groups.has(category)) groups.set(category, []);
+    const list = groups.get(category);
+    if (list.length < perBullet) list.push(keyword);
+  }
+  return groups;
+}
 
 // "using **Azure Functions** and Python" — a tool list a new tool can join.
 const TOOL_ITEM = String.raw`(?:\*\*)?[A-Z][A-Za-z0-9.+#/-]*(?:\s[A-Z][A-Za-z0-9.+#/-]*){0,3}(?:\*\*)?`;
-const TOOL_LIST_RE = new RegExp(String.raw`\b(using|with|leveraging|via)\s+(${TOOL_ITEM}(?:(?:,\s+|,?\s+and\s+)${TOOL_ITEM})*)(?=[,.;]|\s+[a-z]|$)`);
+// The list must end the clause: "with Telegram alerts" names alerts, not a
+// tool list, so a lower-case noun right after it does not count.
+const LIST_END = String.raw`(?=[,.;]|\s+(?:to|for|in|on|into|across|that|which|from|over|by|at|so)\b|\s+[a-z]+ing\b|$)`;
+const TOOL_LIST_RE = new RegExp(String.raw`\b(using|with|leveraging|via)\s+(${TOOL_ITEM}(?:(?:,\s+|,?\s+and\s+)${TOOL_ITEM})*)${LIST_END}`);
 const MAX_WOVEN_LENGTH = 290;
 
 function plainLength(text) {
@@ -415,7 +482,25 @@ const METHOD_CATEGORIES = new Set(['ML & AI', 'Statistics']);
 const CONCEPT_RE = /^(?:rag|embeddings?|llms?|genai|generative\s+ai|prompt\s+engineering|fine[\s-]tuning.*|agentic.*|multi[\s-]agent.*|llm\s+agents?|vector\s+search|transformers?|foundation\s+models?|data\s+warehous\w*|data\s+lakes?|lakehouse|data\s+visuali[sz]ation|causal\s+inference)$/i;
 // The bullet's first bold phrase when plain words follow it:
 // "**forecasting models** to predict" -> "**forecasting models** with X to predict".
-const FIRST_BOLD_RE = /\*\*[^*]+\*\*(?=\s+[a-z])/;
+// Only when a clause word follows: "**Retrieval Augmented Generation** system"
+// is one name, and "with MongoDB" must not split it.
+const FIRST_BOLD_RE = /\*\*[^*]+\*\*(?=\s+(?:to|for|that|which|on|across|in|from|over|into|by)\b)/;
+
+// A language is not how a model was built ("sentiment analysis using Azure
+// Functions, Python, and C#"), even when the bullet also automates something.
+const MODEL_WORK_RE = /\b(?:sentiment|forecast\w*|predictive|deep\s+learning|computer\s+vision|neural)\b/i;
+// Nor does one belong in a container or deployment line ("Docker and C#").
+const CONTAINER_LEAD_RE = /^\s*(?:containeri[sz]ed|dockeri[sz]ed|deployed\s+with\s+docker)\b/i;
+
+function fitsWork(category, plain) {
+  return WEAVE_FIT[category].test(plain)
+    && !(category === 'Languages' && (MODEL_WORK_RE.test(plain) || CONTAINER_LEAD_RE.test(plain)));
+}
+
+// Places inside a bullet where a tool of one kind reads naturally:
+// "documents stored in ChromaDB and MongoDB", "LLM refinement through LangChain".
+const STORE_RE = new RegExp(String.raw`\bstored\s+in\s+(${TOOL_ITEM})(?=[.,;]|$)`);
+const LLM_STEP_RE = /(?:\*\*)?\bLLM(?:\*\*)?\s+(?:refinement|extraction|classification|scoring|analysis)\b/;
 
 /** The bullet's bold subject, when it is the kind of work `fit` describes. */
 function fittingSubject(bullet, fit) {
@@ -428,8 +513,18 @@ function fittingSubject(bullet, fit) {
  * follow its subject when the subject is that kind of work
  * ("**forecasting models** with PyTorch"); else the bullet ends with them.
  */
-function weaveInto(bullet, names, { fit = /$^/ } = {}) {
+function weaveInto(bullet, names, { fit = /$^/, category = '' } = {}) {
   const bold = names.map((name) => `**${name}**`);
+  const store = category === 'Databases' && STORE_RE.exec(bullet);
+  if (store) {
+    // The tool pattern allows dots (Node.js), so it can swallow the full stop.
+    const ending = /\.+$/.exec(store[1])?.[0] || '';
+    const name = store[1].slice(0, store[1].length - ending.length);
+    return bullet.replace(STORE_RE, () => `stored in ${joinList([name, ...bold])}${ending}`);
+  }
+  if (category === 'LLM & GenAI' && LLM_STEP_RE.test(bullet)) {
+    return bullet.replace(LLM_STEP_RE, (step) => `${step} through ${joinList(bold)}`);
+  }
   const list = TOOL_LIST_RE.exec(bullet);
   if (list) {
     // A list that ends the bullet keeps its full stop after the new tools:
@@ -445,7 +540,10 @@ function weaveInto(bullet, names, { fit = /$^/ } = {}) {
     const end = subject.index + subject[0].length;
     return `${bullet.slice(0, end)} with ${joinList(bold)}${bullet.slice(end)}`;
   }
-  return `${bullet.replace(/[.\s]+$/, '')}, using ${joinList(bold)}.`;
+  const body = bullet.replace(/[.\s]+$/, '');
+  // "… on a FastAPI frontend with React" when the bullet ends on that work.
+  const ending = body.replace(/\*\*/g, '').split(/\s+/).slice(-2).join(' ');
+  return `${body}${fit.test(ending) ? ' with' : ', using'} ${joinList(bold)}.`;
 }
 
 /** A method or concept (Deep Learning, Segmentation, RAG), not a tool. */
@@ -466,16 +564,7 @@ export function isMethodTerm(keyword = {}) {
  *   bullet could take.
  */
 export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet = 3 } = {}) {
-  const groups = new Map();
-  for (const keyword of keywords) {
-    // Agile and Scrum are ways of working, not tools a bullet was built with.
-    if (PRACTICE_NAMES.test(keyword.name) || !WEAVE_FIT[keyword.category]) continue;
-    if (isMethodTerm(keyword)) continue;
-    const category = WEAVE_CATEGORY[keyword.name.toLowerCase()] || keyword.category;
-    if (!groups.has(category)) groups.set(category, []);
-    const list = groups.get(category);
-    if (list.length < perBullet) list.push(keyword);
-  }
+  const groups = toolGroups(keywords, perBullet);
   // A role that names its cloud (Lisinski: Azure) never gains another one:
   // "Power BI and AWS" on an Azure role is a claim the other bullets contradict.
   if (cloudsIn(bullets.join(' ')).size) groups.delete('Cloud');
@@ -489,7 +578,7 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
     let best = -1;
     let bestScore = -Infinity;
     out.forEach((bullet, index) => {
-      if (woven.includes(index) || !fit.test(bullet.replace(/\*\*/g, ''))) return;
+      if (woven.includes(index) || !fitsWork(category, bullet.replace(/\*\*/g, ''))) return;
       if (plainLength(weaveInto(bullet, names, { fit })) > MAX_WOVEN_LENGTH) return;
       // Only a bullet whose subject is this kind of work, or that already
       // lists its tools, takes the skill. Tacked onto the end of another
@@ -519,6 +608,66 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
     for (const keyword of group) placed.add(keyword);
   }
   return { bullets: out, woven, used, rest: keywords.filter((keyword) => !placed.has(keyword)) };
+}
+
+/**
+ * Name the job's tools that the latest role could not take inside project
+ * bullets, where the work fits the tool ("ingest closed bars … using
+ * **Kafka**"), and on the project's tech line, so a recruiter sees the
+ * posting's stack in the projects too. Each project takes at most one woven
+ * bullet; a bullet that names a cloud never gains a different one.
+ *
+ * @param {{id: string, bullets: string[], tech?: string}[]} projects in page order
+ * @returns {{projects: object[], used: string[], rest: object[]}}
+ */
+export function weaveProjects(projects = [], keywords = [], { perBullet = 2, limit = 3, projectCap = Infinity, bulletCap = Infinity } = {}) {
+  const groups = toolGroups(keywords, perBullet);
+  const out = projects.map((project) => ({ ...project, bullets: [...(project.bullets || [])] }));
+  const taken = new Set();
+  const used = [];
+  const placed = new Set();
+  for (const [category, group] of [...groups.entries()].slice(0, limit)) {
+    const fit = WEAVE_FIT[category];
+    let best = null;
+    out.forEach((project, p) => {
+      // Only projects and bullets the page will keep (one page: two of each).
+      if (taken.has(p) || p >= projectCap) return;
+      project.bullets.forEach((bullet, b) => {
+        if (b >= bulletCap) return;
+        const plain = bullet.replace(/\*\*/g, '');
+        if (!fitsWork(category, plain)) return;
+        const fresh = group.filter((keyword) => {
+          const term = TERMS.find((t) => t.name === keyword.name);
+          return !term || countTerm(`${plain} ${project.tech || ''}`, term) === 0;
+        });
+        if (!fresh.length) return;
+        if (category === 'Cloud' && cloudsIn(plain).size) return;
+        const names = fresh.map((keyword) => DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
+        const next = weaveInto(bullet, names, { fit, category });
+        if (plainLength(next) > MAX_WOVEN_LENGTH) return;
+        const tacked = /(?:, using| with) \*\*[^.;]*\.$/.test(next) && next.startsWith(bullet.replace(/[.\s]+$/, ''));
+        // "…; deployed on Cloud Run with Telegram alerts, using LangChain"
+        // ties the tool to the wrong clause.
+        // A language at the end ("auditability of AI responses, using C#")
+        // explains nothing; a services bullet names it instead.
+        if (tacked && (plain.includes(';') || category === 'Languages')) return;
+        // Earlier projects and bullets are read first; a tool list or a
+        // fitting subject reads better than a tool added at the end.
+        const score = 20 - p * 4 - b + (TOOL_LIST_RE.test(bullet) ? 3 : 0) + (fittingSubject(bullet, fit) ? 2 : 0) - (tacked ? 5 : 0);
+        if (!best || score > best.score) best = { p, b, next, names, fresh, score };
+      });
+    });
+    if (!best) continue;
+    const project = out[best.p];
+    project.bullets[best.b] = best.next;
+    const tech = String(project.tech || '').trim();
+    const missing = best.names.filter((name) => !new RegExp(`(?:^|,\\s*)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,|$)`, 'i').test(tech));
+    if (tech && missing.length) project.tech = `${tech}, ${missing.join(', ')}`;
+    taken.add(best.p);
+    used.push(...best.names);
+    for (const keyword of best.fresh) placed.add(keyword);
+  }
+  return { projects: out, used, rest: keywords.filter((keyword) => !placed.has(keyword)) };
 }
 
 /**

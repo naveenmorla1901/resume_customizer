@@ -73,6 +73,29 @@ function rankedTerms(keywords = []) {
 }
 
 /**
+ * Make room for the job's terms: when a text has more than `maxBold` spans
+ * counting the job terms still to be bolded, unbold the spans that name none
+ * of them, last first. Bold over half a line stops working as a highlight.
+ */
+function limitBold(text, terms, maxBold) {
+  const segments = splitBold(text);
+  const isJob = (segment) => terms.some(({ term }) => countTerm(segment.text, term));
+  for (const segment of segments) if (segment.bold && segment.text.length > 48) segment.bold = false;
+  const open = segments.filter((segment) => !segment.bold).map((segment) => segment.text).join(' ');
+  const bold = segments.filter((segment) => segment.bold);
+  const waiting = terms.filter(({ term }) => countTerm(open, term) && !bold.some((segment) => countTerm(segment.text, term))).length;
+  let excess = bold.length + Math.min(waiting, maxBold - 1) - maxBold;
+  for (const jobSpans of [false, true]) {
+    for (let i = bold.length - 1; i >= 0 && excess > 0; i -= 1) {
+      if (!bold[i].bold || isJob(bold[i]) !== jobSpans) continue;
+      bold[i].bold = false;
+      excess -= 1;
+    }
+  }
+  return joinSegments(segments);
+}
+
+/**
  * Add bold around the highest-value JD terms that are already in a bullet.
  * Existing bold is preserved, and the pass stops at three bold spans so the
  * resume stays easy to scan instead of turning into a wall of emphasis.
@@ -81,10 +104,8 @@ export function emphasizeBullets(bullets = [], keywords = [], maxBold = MAX_BOLD
   const terms = rankedTerms(keywords)
     .map((term) => ({ term, regex: termRegex(term) }))
     .filter(({ regex }) => Boolean(regex));
-  if (!terms.length) return bullets;
-
   return bullets.map((bullet) => {
-    let value = String(bullet || '');
+    let value = limitBold(String(bullet || ''), terms, maxBold);
     let boldCount = countBold(value);
     if (boldCount >= maxBold) return value;
 
@@ -92,6 +113,7 @@ export function emphasizeBullets(bullets = [], keywords = [], maxBold = MAX_BOLD
     for (const { term, regex } of terms) {
       if (boldCount >= maxBold) break;
       if (!countTerm(plain, term)) continue;
+      if (splitBold(value).some((segment) => segment.bold && countTerm(segment.text, term))) continue;
       const next = boldFirstOutsideBold(value, regex);
       if (next !== value) {
         value = next;
@@ -153,6 +175,10 @@ export function emphasizePlan(plan = {}, report = null) {
     experience: plan.experience.map((role) => ({
       ...role,
       bullets: emphasizeBullets(role.bullets || [], keywords),
+    })),
+    projects: (plan.projects || []).map((project) => ({
+      ...project,
+      bullets: emphasizeBullets(project.bullets || [], keywords),
     })),
   };
 }

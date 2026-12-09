@@ -2,7 +2,7 @@ import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
 import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText } from './ats.js';
 import { focusSentence, focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
-import { isMethodTerm, responsibilityBullets, skillBullets, weaveSkills } from './jd-bullets.js';
+import { isMethodTerm, responsibilityBullets, skillBullets, weaveProjects, weaveSkills } from './jd-bullets.js';
 import { isVanityBullet } from './polish.js';
 import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, skillSeparator, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
@@ -808,14 +808,29 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
   const shown = [...lead, ...entry.bullets.slice(0, 4)].join(' ').replace(/\*\*/g, '');
   const gaps = latestRoleGaps(jd, shown);
   const weave = weaveSkills(entry.bullets, gaps, { limit: 3 });
-  // The generic one-line skill bullet is the fallback only when no real
-  // bullet could take any of the job's tools. Methods (Deep Learning,
-  // Computer Vision) never get one: "Applied Deep Learning to build …
-  // models" is filler, and the summary and Skills already name them.
-  const leftover = weave.woven.length ? 0 : skillLimit;
+  // Tools the role could not take go into project bullets whose work fits
+  // them (a web framework into a UI project, Kafka into a data pipeline), so
+  // the projects show the posting's stack too.
   const tools = weave.rest.filter((keyword) => !isMethodTerm(keyword));
-  const extra = leftover > 0 ? skillBullets(tools, { limit: leftover }) : { bullets: [], used: [] };
+  const masterProjects = master.projects || [];
+  const projectWeave = weaveProjects(
+    (plan.projects || []).map((project) => ({
+      ...project,
+      tech: project.tech || masterProjects.find((p) => p.id === project.id)?.tech || '',
+    })),
+    tools,
+    // A one-page resume (two JD-led bullets) keeps two projects of two bullets.
+    limit <= 2 ? { projectCap: 2, bulletCap: 2 } : {},
+  );
+  // What still has no home gets one short bullet worded for that kind of
+  // work ("Built REST APIs and backend services with Spring Boot …"), so a
+  // recruiter sees every required tool in the experience section. Methods
+  // (Deep Learning, Computer Vision) never get one: the summary names them.
+  const leftoverTools = projectWeave.rest;
+  const leftover = weave.woven.length ? Math.min(1, skillLimit) : skillLimit;
+  const extra = leftover > 0 && leftoverTools.length ? skillBullets(leftoverTools, { limit: leftover }) : { bullets: [], used: [] };
   const skills = { bullets: extra.bullets, used: [...weave.used, ...extra.used] };
+  const projects = projectWeave.used.length ? projectWeave.projects : plan.projects;
   const added = [...lead, ...skills.bullets];
   if (!added.length && !weave.woven.length) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
@@ -832,11 +847,15 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
   if (skills.used.length) {
     notes.push(`Named the job's ${skills.used.join(', ')} in the latest role so a recruiter sees them in its first lines. Be ready to discuss them in an interview.`);
   }
+  if (projectWeave.used.length) {
+    notes.push(`Named the job's ${projectWeave.used.join(', ')} in project bullets and tech lines where the work fits. Be ready to discuss them in an interview.`);
+  }
   return {
     ...plan,
     experience,
+    projects,
     // The summary and Skills section repeat these terms (addJdKeywords).
-    wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used]),
+    wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used, ...projectWeave.used]),
     notes,
   };
 }
@@ -964,6 +983,9 @@ export function addJdKeywords(plan, master, jd) {
     const targetLabel = existing ? label : ADDITIONAL_GROUP;
     const items = skills.find((group) => group.label === targetLabel)?.items || [];
     if (items.some((item) => item.toLowerCase() === name.toLowerCase())) return;
+    // "CI/CD" already shown inside "Azure (DevOps, CI/CD)" is never listed twice.
+    const known = TERM_BY_NAME.get(name.toLowerCase());
+    if (known && skills.some((group) => countTerm(group.items.join(' | '), known) > 0)) return;
     if (!additions.has(targetLabel)) additions.set(targetLabel, []);
     const list = additions.get(targetLabel);
     if (list.some((item) => item.toLowerCase() === name.toLowerCase())) return;
@@ -979,6 +1001,13 @@ export function addJdKeywords(plan, master, jd) {
   for (const keyword of missing.slice(0, MAX_ADDED_KEYWORDS)) {
     queue(GROUP_FOR_CATEGORY[keyword.category] || ADDITIONAL_GROUP, keyword.name);
   }
+  // "Tableau, Looker" without the Power BI the bullets describe looks like a
+  // gap, so a BI list names it too.
+  const powerBi = TERM_BY_NAME.get('power bi');
+  if (added.some((name) => TERM_BY_NAME.get(name.toLowerCase())?.category === powerBi.category)
+    && countTerm(resumeText, powerBi) > 0) {
+    queue(GROUP_FOR_CATEGORY[powerBi.category], powerBi.name);
+  }
   for (const term of focusTerms) {
     if (added.length >= MAX_ADDED_KEYWORDS + 4) break;
     queue(ADDITIONAL_GROUP, term);
@@ -988,10 +1017,9 @@ export function addJdKeywords(plan, master, jd) {
   if (!added.length && !wovenForSummary.length && !unshown.length) return plan;
 
   if (additions.has(ADDITIONAL_GROUP) && !skills.some((group) => group.label === ADDITIONAL_GROUP)) {
-    // Place the new group right after Languages so the two-page fitter, which
-    // drops groups from the end, keeps it.
-    const at = skills[0]?.label === 'Languages' ? 1 : 0;
-    skills.splice(at, 0, { label: ADDITIONAL_GROUP, items: [] });
+    // The new group always goes last; the fitters drop other groups first
+    // (keepGroups in fit.js), so it survives trimming.
+    skills.push({ label: ADDITIONAL_GROUP, items: [] });
   }
   for (const group of skills) {
     const extra = additions.get(group.label);
@@ -1013,6 +1041,13 @@ export function addJdKeywords(plan, master, jd) {
   ]).slice(0, MAX_SUMMARY_KEYWORDS)
     .concat(unshown)
     .filter((name, index, all) => all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index)
+    // The list names tools only: "Hands-on experience with Segmentation and
+    // Experimentation" reads as a keyword dump; Skills carries those.
+    .filter((name) => {
+      const term = TERM_BY_NAME.get(name.toLowerCase());
+      if (term) return !isMethodTerm(term) && !/^(?:Practices|Domain|Statistics)$/.test(term.category);
+      return !genericTerms.has(name);
+    })
     .slice(0, MAX_SUMMARY_KEYWORDS + MAX_UNSHOWN_TERMS)
     // Tool names keep their casing; generic JD phrases such as "Cooling" read
     // better in lower case inside a sentence. Acronyms stay upper case.
@@ -1063,7 +1098,8 @@ export function normalizePlan(plan = {}, master = {}) {
       const project = projects.find((p) => p.id === incoming.id);
       if (!project) return null;
       const bullets = Array.isArray(incoming.bullets) ? incoming.bullets.filter((b) => typeof b === 'string' && b.trim()) : project.bullets || [];
-      return { id: project.id, bullets: bullets.length ? bullets : project.bullets || [] };
+      const tech = typeof incoming.tech === 'string' && incoming.tech.trim() ? normalizeText(incoming.tech) : '';
+      return { id: project.id, bullets: bullets.length ? bullets : project.bullets || [], ...(tech ? { tech } : {}) };
     })
     .filter(Boolean)
     .slice(0, MAX_PROJECTS);
@@ -1121,7 +1157,8 @@ export function materializePlan(master, plan) {
     }),
     projects: safe.projects.map((selected) => {
       const project = projects.find((p) => p.id === selected.id) || selected;
-      return { ...project, bullets: selected.bullets };
+      // A tech line the tailoring extended with the job's tools wins.
+      return { ...project, bullets: selected.bullets, ...(selected.tech ? { tech: selected.tech } : {}) };
     }),
     skills: safe.skills,
     education: educationFor(master, safe.format),

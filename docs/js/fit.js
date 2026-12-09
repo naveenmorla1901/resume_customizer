@@ -64,6 +64,19 @@ function reduceExperience(plan, changes) {
   return false;
 }
 
+/**
+ * Keep at most `max` skill groups, dropping from the end but never the
+ * Additional Skills group (the job's own keywords), which stays last.
+ */
+export function keepGroups(plan, max) {
+  const skills = plan.skills || [];
+  if (skills.length <= max) return false;
+  const extra = skills.find((group) => group.label === 'Additional Skills');
+  const rest = skills.filter((group) => group !== extra);
+  plan.skills = extra ? [...rest.slice(0, Math.max(0, max - 1)), extra] : rest.slice(0, max);
+  return true;
+}
+
 function trimSkills(plan, maxItems, maxGroups, changes) {
   let changed = false;
   for (const group of plan.skills || []) {
@@ -73,8 +86,7 @@ function trimSkills(plan, maxItems, maxGroups, changes) {
       changes.skillsTrimmed += 1;
     }
   }
-  if ((plan.skills || []).length > maxGroups) {
-    plan.skills = plan.skills.slice(0, maxGroups);
+  if (keepGroups(plan, maxGroups)) {
     changed = true;
     changes.groupsDropped += 1;
   }
@@ -108,14 +120,12 @@ function reducePageTwo(plan, changes, state) {
     state.skillsCap = 8;
     return true;
   }
-  if ((plan.skills || []).length > 7) {
-    plan.skills = plan.skills.slice(0, 7);
+  if (keepGroups(plan, 7)) {
     changes.groupsDropped += 1;
     return true;
   }
   if (reduceProjectBullets(plan, 1, changes)) return true;
-  if ((plan.skills || []).length > 6) {
-    plan.skills = plan.skills.slice(0, 6);
+  if (keepGroups(plan, 6)) {
     changes.groupsDropped += 1;
     return true;
   }
@@ -150,8 +160,8 @@ function popBullet(list, min) {
 }
 
 /**
- * One-page reductions, cheapest loss first: summary length, the third
- * project, older-role bullets, skill items and groups, then the latest role
+ * One-page reductions, cheapest loss first: the third
+ * project (the summary keeps its full lines until late), older-role bullets, skill items and groups, then the latest role
  * and project bullets. The latest role always keeps its JD-led bullets plus
  * at least one of its own.
  */
@@ -159,14 +169,13 @@ function reduceOnePage(plan, changes, state) {
   const roles = plan.experience || [];
   const projects = plan.projects || [];
   const step = [
-    () => shrinkOnce(plan, 330) && (changes.summaryTrimmed += 1),
     () => roles[2] && popBullet(roles[2], 2) && (changes.experienceTrimmed += 1),
     () => projects.length > 2 && projects.pop() && (changes.projectsDropped += 1),
     () => roles[1] && popBullet(roles[1], 2) && (changes.experienceTrimmed += 1),
     () => state.skillsCap > 7 && trimSkills(plan, 7, 5, changes) && (state.skillsCap = 7),
     () => roles[0] && popBullet(roles[0], Math.max(3, (roles[0].jdLead || 0) + 1)) && (changes.experienceTrimmed += 1),
     () => reduceProjectBullets(plan, 1, changes),
-    () => (plan.skills || []).length > 4 && (plan.skills = plan.skills.slice(0, 4)) && (changes.groupsDropped += 1),
+    () => keepGroups(plan, 4) && (changes.groupsDropped += 1),
     () => roles[2] && popBullet(roles[2], 1) && (changes.experienceTrimmed += 1),
     () => shrinkOnce(plan, 260) && (changes.summaryTrimmed += 1),
     () => state.skillsCap > 6 && trimSkills(plan, 6, 4, changes) && (state.skillsCap = 6),
@@ -228,9 +237,9 @@ export function fitPlan(master, inputPlan, stage, opts = {}) {
   while (!fitsPage(measurement.page1, safety) && guard < 40) {
     guard += 1;
     let changed = false;
-    // Keep a 4-line summary (about 540 characters) before cutting bullets;
-    // below that, drop older-role bullets first and only then shorten more.
-    if (shrinkOnce(plan, 540)) {
+    // Keep the 4 full summary lines (about 490 characters) before cutting
+    // bullets; drop older-role bullets first and only then shorten it.
+    if (shrinkOnce(plan, 495 + (plan.summary.match(/\*\*/g) || []).length * 2)) {
       changes.summaryTrimmed += 1;
       changed = true;
     } else if (reduceExperience(plan, changes)) {
