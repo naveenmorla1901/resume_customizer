@@ -337,7 +337,7 @@ const SKILL_TEMPLATES = {
 const PRACTICE_NAMES = /^(?:agile|scrum|kanban|safe|devops|lean)$/i;
 // Tools every engineer uses; naming them in a bullet reads as padding, so
 // Skills carries them instead.
-const UBIQUITOUS_TOOLS = /^(?:git|github|gitlab|bitbucket|jira|confluence|vs\s*code|jupyter|linux|excel)$/i;
+const UBIQUITOUS_TOOLS = /^(?:git|github|gitlab|bitbucket|jira|confluence|vs\s*code|jupyter|postman|linux|excel)$/i;
 const DISPLAY_NAMES = { 'scikit learn': 'scikit-learn' };
 
 function joinList(items) {
@@ -440,6 +440,43 @@ const WEAVE_CATEGORY = {
   seaborn: 'BI & Visualization',
   streamlit: 'BI & Visualization',
   dash: 'BI & Visualization',
+  dbt: 'Data processing',
+  fivetran: 'Data processing',
+  airbyte: 'Data processing',
+  informatica: 'Data processing',
+  talend: 'Data processing',
+  matillion: 'Data processing',
+  ssis: 'Data processing',
+  hadoop: 'Data processing',
+  hive: 'Data processing',
+  trino: 'Data processing',
+  'delta lake': 'Data processing',
+  'apache iceberg': 'Data processing',
+  flink: 'Data processing',
+  'apache beam': 'Data processing',
+  rabbitmq: 'Data processing',
+  celery: 'Data processing',
+  'great expectations': 'Data processing',
+  'aws glue': 'Data processing',
+  'google dataflow': 'Data processing',
+  dataproc: 'Data processing',
+  'pub/sub': 'Data processing',
+  graphql: 'API frameworks',
+  grpc: 'API frameworks',
+  pydantic: 'API frameworks',
+  stata: 'Statistical computing',
+  julia: 'Statistical computing',
+  scipy: 'Statistical computing',
+  statsmodels: 'Statistical computing',
+  prophet: 'Statistical computing',
+  'd3.js': 'BI & Visualization',
+  // No bullet describes vision, robotics, LLM monitoring, or no-code work;
+  // Skills names these only.
+  langfuse: 'Skills only',
+  ragas: 'Skills only',
+  n8n: 'Skills only',
+  yolo: 'Skills only',
+  ros: 'Skills only',
 };
 
 /** The kind of work a tool is woven into (see WEAVE_FIT). */
@@ -463,7 +500,7 @@ function toolGroups(keywords, perBullet) {
 }
 
 // "using **Azure Functions** and Python" — a tool list a new tool can join.
-const TOOL_ITEM = String.raw`(?:\*\*)?[A-Z][A-Za-z0-9.+#/-]*(?:\s[A-Z][A-Za-z0-9.+#/-]*){0,3}(?:\*\*)?`;
+const TOOL_ITEM = String.raw`(?:\*\*)?(?:[A-Z][A-Za-z0-9.+#/-]*|dbt|n8n|gRPC|scikit-learn)(?:\s[A-Z][A-Za-z0-9.+#/-]*){0,3}(?:\*\*)?`;
 // The list must end the clause: "with Telegram alerts" names alerts, not a
 // tool list, so a lower-case noun right after it does not count.
 const LIST_END = String.raw`(?=[,.;]|\s+(?:to|for|in|on|into|across|that|which|from|over|by|at|so)\b|\s+[a-z]+ing\b|$)`;
@@ -491,9 +528,12 @@ const FIRST_BOLD_RE = /\*\*[^*]+\*\*(?=\s+(?:to|for|that|which|on|across|in|from
 const MODEL_WORK_RE = /\b(?:sentiment|forecast\w*|predictive|deep\s+learning|computer\s+vision|neural)\b/i;
 // Nor does one belong in a container or deployment line ("Docker and C#").
 const CONTAINER_LEAD_RE = /^\s*(?:containeri[sz]ed|dockeri[sz]ed|deployed\s+with\s+docker)\b/i;
+const CICD_PIPELINE_RE = /\b(?:ci\/cd|deployment|release)\s+pipelines?\b/gi;
 
 function fitsWork(category, plain) {
-  return WEAVE_FIT[category].test(plain)
+  // "CI/CD pipelines" move code, not data, so Airflow and dbt do not fit there.
+  const work = category === 'Data processing' ? plain.replace(CICD_PIPELINE_RE, ' ') : plain;
+  return WEAVE_FIT[category].test(work)
     && !(category === 'Languages' && (MODEL_WORK_RE.test(plain) || CONTAINER_LEAD_RE.test(plain)));
 }
 
