@@ -56,5 +56,9 @@ for (const project of plan.projects || []) {
   console.log(`\nPROJECT ${project.id}`);
   for (const bullet of project.bullets) console.log(`  - ${bullet.replace(/\*\*/g, '')}`);
 }
+console.log('\nSKILLS');
+for (const group of plan.skills || []) console.log(`  ${group.label}: ${group.items.join(', ')}`);
+const school = plan.education?.[0];
+if (school) console.log(`\nEDUCATION ${school.degree}, ${school.school || school.institution}`);
 console.log(`\nADDED TO SKILLS: ${(plan.addedKeywords || []).join(', ') || '(none)'}`);
 console.log(`\nNOTES\n${(plan.notes || []).map((note) => `  - ${note}`).join('\n')}`);

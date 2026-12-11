@@ -111,7 +111,19 @@ const CHOICE_RE = /^[a-z-]+\s+or\s+[a-z-]+\b|\bsuch\s+as\b[^.]*\bor\b|\S:\s/i;
 // Job-ad voice a recruiter recognises as copied from the posting: "not just
 // scripts & one-off experiments", "with mentorship from experienced
 // engineers", "new …, as well as optimizing existing …".
-const JOB_AD_RE = /\bnot\s+(?:just|only|merely)\b|\bas\s+well\s+as\b|\bmentorship\b|\b(?:under|with)\s+(?:the\s+)?(?:guidance|supervision)\b|\bexperienced\s+(?:engineers?|scientists?|team)|&|\bone-off\b|\bwhen\s+needed\b|\bfrom\s+day\s+one\b|\bworld-class\b|\bcutting-edge\b|\bstate-of-the-art\b/i;
+const JOB_AD_RE = /\bnot\s+(?:just|only|merely)\b|\bas\s+well\s+as\b|\bmentorship\b|\b(?:under|with)\s+(?:the\s+)?(?:guidance|supervision)\b|\bexperienced\s+(?:engineers?|scientists?|team)|&|\bone-off\b|\bwhen\s+needed\b|\bfrom\s+day\s+one\b|\bworld-class\b|\bcutting-edge\b|\bstate-of-the-art\b|\bpartnered\s+directly\s+with\b|\binternal\s+stakeholders\b|\bdirector\s+of\b|\bcompliance\s+with\b|\bdomain\s+experts\b/i;
+
+// Work that belongs to another kind of employer. The latest role may claim the
+// job's tools, but "GPU inference on the factory floor" at a law firm is wrong
+// on its face unless the role's own bullets already say it.
+const FOREIGN_WORK_RE = /\b(?:manufactur\w*|predictive\s+maintenance|equipment|factor(?:y|ies)|shop\s+floor|sensors?|robot\w*|gpus?|cuda|semiconductors?|wafers?|plcs?|scada|inventory|clinical|patients?|microscop\w*|connectom\w*)\b/gi;
+
+function foreignWork(text, roleText) {
+  const role = String(roleText || '').toLowerCase();
+  return (String(text).match(FOREIGN_WORK_RE) || []).some((word) => !role.includes(word.toLowerCase().replace(/s$/, '')));
+}
+
+const SERVICE_LANGUAGES = [/(?<!\w)C\+\+/, /\bGo(?:lang)?\b/, /\bJava\b/, /(?<!\w)C#/, /\bRust\b/, /\bScala\b/, /\bKotlin\b/];
 
 function usableLine(line) {
   return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
@@ -185,11 +197,14 @@ const SCALE_NUMBER_RE = /(?<![A-Za-z0-9-])\d[\d,.]*\s*(?:%|\+|k\b|m\b|x\b)?/i;
  * no job-ad voice, no borrowed numbers, no cloud the latest role does not
  * use (Lisinski is Azure), no more than three subject words that neither
  * the resume nor a known tool name backs ("safety events", "geospatial"),
- * and no work taken from an older role.
+ * no work taken from an older role, no other industry's work, and no bullet
+ * that claims two systems languages at once ("in C++, Go, and Java").
  */
 export function trustworthyJdBullet(bullet, { evidence = '', roleBullets = [], roleEvidence = '' } = {}) {
   const text = String(bullet || '').replace(/\*\*/g, '');
   if (JOB_AD_RE.test(text) || SCALE_NUMBER_RE.test(text)) return false;
+  if (roleBullets.length && foreignWork(text, roleBullets.join(' '))) return false;
+  if (SERVICE_LANGUAGES.filter((language) => language.test(text)).length >= 2) return false;
   const roleClouds = cloudsIn(roleBullets.join(' '));
   if (roleClouds.size && [...cloudsIn(text)].some((cloud) => !roleClouds.has(cloud))) return false;
   if (!evidence) return true;
@@ -314,16 +329,24 @@ function overlaps(a, b) {
 }
 
 // One bullet per skill group, worded for the kind of work that group is.
+// Languages get one language per bullet, worded for what that language is for.
+const LANGUAGE_BULLETS = {
+  'c++': 'Implemented performance-critical preprocessing components in C++ and integrated them with Python model-serving code for case-scoring workloads',
+  go: 'Built lightweight Go services for model serving and pipeline orchestration alongside Python FastAPI endpoints on Azure',
+};
+
 const SKILL_TEMPLATES = {
-  'Languages': (list) => `Wrote backend services and automation scripts in ${list} alongside Python to serve models and run data workflows`,
+  'Languages': (list) => LANGUAGE_BULLETS[list.toLowerCase()]
+    || `Wrote internal automation and integration tools in ${list} to support Python services and data workflows`,
   'API frameworks': (list) => `Built REST APIs and backend services with ${list} that served model outputs to internal applications`,
   'Web languages': (list) => `Built web front ends in ${list} for internal analytics and model-review tools used by business teams`,
   'Data processing': (list) => `Built batch and streaming data pipelines with ${list} that prepared features for analytics and machine learning`,
-  'Query languages': (list) => `Wrote ${list} queries to extract, join, and validate data for analytics and machine learning`,
+  'Query languages': (list) => `Wrote ${list} queries to prepare and validate reporting data behind dashboards and forecasting models`,
+  'Data warehouse': (list) => `Modeled reporting tables in ${list} to prepare and validate data for dashboards and machine learning`,
   'Statistical computing': (list) => `Ran statistical analysis and forecasting in ${list} to validate model results`,
   'LLM & GenAI': (list) => `Built LLM application features using ${list}, from prompt design and retrieval to output evaluation`,
   'ML & AI': (list) => `Applied ${list} to build, validate, and improve production machine learning models`,
-  'Frameworks & Libraries': (list) => `Developed model training and data processing pipelines with ${list}`,
+  'Frameworks & Libraries': (list) => `Trained and compared case growth forecasting models with ${list}, checking predictions against historical outcomes`,
   'Databases': (list) => `Modeled, queried, and tuned data in ${list} to feed analytics and machine learning pipelines`,
   'Cloud': (list) => `Deployed and operated data and machine learning workloads on ${list}`,
   'DevOps & MLOps': (list) => `Automated build, test, deployment, and monitoring of ML services with ${list}`,
@@ -337,8 +360,13 @@ const SKILL_TEMPLATES = {
 const PRACTICE_NAMES = /^(?:agile|scrum|kanban|safe|devops|lean)$/i;
 // Tools every engineer uses; naming them in a bullet reads as padding, so
 // Skills carries them instead.
-const UBIQUITOUS_TOOLS = /^(?:git|github|gitlab|bitbucket|jira|confluence|vs\s*code|jupyter|postman|linux|excel)$/i;
+const UBIQUITOUS_TOOLS = /^(?:git|github|gitlab|bitbucket|jira|confluence|vs\s*code|jupyter|postman|linux|excel|html|css)$/i;
 const DISPLAY_NAMES = { 'scikit learn': 'scikit-learn' };
+
+/** One language per bullet; other kinds of tools may share one. */
+function groupCap(category, perBullet) {
+  return category === 'Languages' || category === 'Data warehouse' ? 1 : perBullet;
+}
 
 function joinList(items) {
   if (items.length <= 1) return items[0] || '';
@@ -354,15 +382,21 @@ function joinList(items) {
  * @param {{name: string, category: string}[]} keywords most important first
  * @returns {{bullets: string[], used: string[]}}
  */
-export function skillBullets(keywords = [], { limit = 2, perBullet = 3 } = {}) {
+export function skillBullets(keywords = [], { limit = 2, perBullet = 3, roleText = '' } = {}) {
   const groups = new Map();
+  // "Workloads on AWS" contradicts a role whose other bullets all say Azure.
+  const roleClouds = cloudsIn(roleText);
   for (const keyword of keywords) {
     if (UBIQUITOUS_TOOLS.test(keyword.name)) continue;
+    if (roleClouds.size && [...cloudsIn(keyword.name)].some((cloud) => !roleClouds.has(cloud))) continue;
+    // A second forecasting bullet would only repeat the real one with a tool
+    // name; Skills and the other roles carry the library instead.
+    if (weaveCategory(keyword) === 'Frameworks & Libraries' && /\bforecasting\b/i.test(roleText)) continue;
     const category = PRACTICE_NAMES.test(keyword.name) ? 'Practices' : weaveCategory(keyword);
     if (!SKILL_TEMPLATES[category]) continue;
     if (!groups.has(category)) groups.set(category, []);
     const list = groups.get(category);
-    if (list.length < perBullet) list.push(DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
+    if (list.length < groupCap(category, perBullet)) list.push(DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
   }
   // Groups keep the order of their most important keyword.
   const picked = [...groups.entries()].slice(0, limit);
@@ -376,9 +410,9 @@ export function skillBullets(keywords = [], { limit = 2, perBullet = 3 } = {}) {
 // work for cloud, dashboards for BI. A skill is only woven into a bullet
 // whose work it could plausibly have been part of.
 const WEAVE_FIT = {
-  // General-purpose languages (C#, Java, Go, C++) belong with services, APIs,
-  // and automation, never with models ("forecasting models with C#").
-  'Languages': /\b(?:apis?|endpoints?|fastapi|services?|microservices?|back[\s-]?end|automat\w*|scripts?|integrations?|applications?|parser)\b/i,
+  // General-purpose languages (C#, Java, Go, C++) are never woven: "Azure
+  // Functions, Python, and C++" misstates how the work was built. They get a
+  // bullet of their own (skillBullets), Skills, and the summary.
   // Web API frameworks (Flask, Django, Spring Boot, .NET) with APIs and services.
   'API frameworks': /\b(?:apis?|endpoints?|services?|microservices?|back[\s-]?end|applications?)\b/i,
   // Spark, Kafka, Airflow, Pandas: data movement and processing work.
@@ -390,8 +424,11 @@ const WEAVE_FIT = {
   // A store holds data a bullet reads or writes: queries, schemas, pipelines,
   // retrieval. A bare "data" ("sentiment analysis on case data") is not enough.
   'Databases': /\b(?:sql|databases?|quer(?:y|ies|ying)|schemas?|data\s+pipelines?|etl|warehouse|storage|stored|ingest\w*|retrieval|caching|datasets?)\b/i,
-  'Cloud': /\b(?:deploy\w*|azure|aws|gcp|cloud|functions|pipelines?|production|serverless)\b/i,
-  'DevOps & MLOps': /\b(?:deploy\w*|ci\/cd|release|mlops|containers?|docker|kubernetes|monitor\w*|production)\b/i,
+  'Data warehouse': /\b(?:data\s+pipelines?|etl|warehouse|sql|reporting)\b/i,
+  'Cloud': /\b(?:deploy\w*|cloud|functions|serverless)\b/i,
+  // Kubernetes belongs with release and container work, not with every bullet
+  // that starts with "Deployed" ("sentiment analysis using … Kubernetes").
+  'DevOps & MLOps': /\b(?:ci\/cd|mlops|containers?|containeri[sz]ed|docker|kubernetes)\b/i,
   'Query languages': /\b(?:data\s+pipelines?|etl|quer(?:y|ies)|databases?|data\s+warehouse|warehouse|schemas?)\b/i,
   'Statistical computing': /\b(?:forecast\w*|statistic\w*|predict\w*|regression|time\s+series)\b/i,
   'Web languages': /\b(?:front[\s-]?end|frontend|ui|user\s+interfaces?|interfaces?|web\s+(?:apps?|applications?|pages?)|websites?|react|browser)\b/i,
@@ -461,6 +498,13 @@ const WEAVE_CATEGORY = {
   'google dataflow': 'Data processing',
   dataproc: 'Data processing',
   'pub/sub': 'Data processing',
+  'azure data factory': 'Data processing',
+  databricks: 'Data processing',
+  'amazon redshift': 'Data warehouse',
+  snowflake: 'Data warehouse',
+  bigquery: 'Data warehouse',
+  'azure synapse': 'Data warehouse',
+  'microsoft fabric': 'Data warehouse',
   graphql: 'API frameworks',
   grpc: 'API frameworks',
   pydantic: 'API frameworks',
@@ -476,12 +520,19 @@ const WEAVE_CATEGORY = {
   ragas: 'Skills only',
   n8n: 'Skills only',
   yolo: 'Skills only',
+  cuda: 'Skills only',
   ros: 'Skills only',
 };
 
 /** The kind of work a tool is woven into (see WEAVE_FIT). */
 export function weaveCategory(keyword = {}) {
   return WEAVE_CATEGORY[String(keyword.name || '').toLowerCase()] || keyword.category;
+}
+
+/** Could a bullet name this term, or does only the summary or Skills fit it? */
+export function isWeavable(keyword) {
+  return Boolean(WEAVE_FIT[weaveCategory(keyword)]) && !PRACTICE_NAMES.test(keyword.name)
+    && !UBIQUITOUS_TOOLS.test(keyword.name) && !isMethodTerm(keyword);
 }
 
 /** The job's tools grouped by the kind of work they fit, most important first. */
@@ -523,23 +574,33 @@ const CONCEPT_RE = /^(?:rag|embeddings?|llms?|genai|generative\s+ai|prompt\s+eng
 // is one name, and "with MongoDB" must not split it.
 const FIRST_BOLD_RE = /\*\*[^*]+\*\*(?=\s+(?:to|for|that|which|on|across|in|from|over|into|by)\b)/;
 
-// A language is not how a model was built ("sentiment analysis using Azure
-// Functions, Python, and C#"), even when the bullet also automates something.
-const MODEL_WORK_RE = /\b(?:sentiment|forecast\w*|predictive|deep\s+learning|computer\s+vision|neural)\b/i;
-// Nor does one belong in a container or deployment line ("Docker and C#").
-const CONTAINER_LEAD_RE = /^\s*(?:containeri[sz]ed|dockeri[sz]ed|deployed\s+with\s+docker)\b/i;
+// "Validated the model with ANOVA and VIF" takes statistics tools only.
+const VALIDATION_RE = /\b(?:anova|vif|variance\s+inflation|diagnostics|p-values?|hypothes\w*|residuals?)\b/i;
+// "Containerized the application with Docker and Kubernetes" never gains a cloud.
+const CONTAINER_RE = /\b(?:containeri[sz]ed|dockeri[sz]ed|docker|kubernetes)\b/i;
+// A bullet that stores its data somewhere does not also load a warehouse.
+const OTHER_STORE_RE = /\b(?:sqlite|chromadb|postgres\w*|mysql|mongodb|redis)\b/i;
 const CICD_PIPELINE_RE = /\b(?:ci\/cd|deployment|release)\s+pipelines?\b/gi;
 
 function fitsWork(category, plain) {
+  // "Designed a normalized data model … using SQLModel and Hugging Face": a
+  // database schema is not model training.
+  if (category === 'Frameworks & Libraries' && /\bdata\s+models?\b|\bschemas?\b/i.test(plain)) return false;
   // "CI/CD pipelines" move code, not data, so Airflow and dbt do not fit there.
   const work = category === 'Data processing' ? plain.replace(CICD_PIPELINE_RE, ' ') : plain;
-  return WEAVE_FIT[category].test(work)
-    && !(category === 'Languages' && (MODEL_WORK_RE.test(plain) || CONTAINER_LEAD_RE.test(plain)));
+  if (!WEAVE_FIT[category].test(work)) return false;
+  if (VALIDATION_RE.test(plain) && !/^Statistic/.test(category)) return false;
+  if (category === 'Data warehouse' && OTHER_STORE_RE.test(plain)) return false;
+  return !(category === 'Cloud' && CONTAINER_RE.test(plain));
 }
 
 // Places inside a bullet where a tool of one kind reads naturally:
 // "documents stored in ChromaDB and MongoDB", "LLM refinement through LangChain".
 const STORE_RE = new RegExp(String.raw`\bstored\s+in\s+(${TOOL_ITEM})(?=[.,;]|$)`);
+// "Power BI dashboards" takes a second tool by name: "Power BI and Looker dashboards".
+const BI_NAME_RE = /(\*\*)?(Power BI|Tableau)(\*\*)?(?=\s+(?:dashboards?|reports?)\b)/;
+// "CI/CD pipelines" takes its tools right after: "CI/CD pipelines with Docker".
+const CICD_SUBJECT_RE = /(?:\*\*)?CI\/CD(?:\*\*)?(?:\s+deployment)?(?:\*\*)?\s+pipelines(?:\*\*)?/;
 const LLM_STEP_RE = /(?:\*\*)?\bLLM(?:\*\*)?\s+(?:refinement|extraction|classification|scoring|analysis)\b/;
 
 /** The bullet's bold subject, when it is the kind of work `fit` describes. */
@@ -553,7 +614,12 @@ function fittingSubject(bullet, fit) {
  * follow its subject when the subject is that kind of work
  * ("**forecasting models** with PyTorch"); else the bullet ends with them.
  */
-function weaveInto(bullet, names, { fit = /$^/, category = '' } = {}) {
+function weaveInto(bullet, allNames, { fit = /$^/, category = '' } = {}) {
+  // "CI/CD pipelines with Docker, CI/CD, and Kubernetes": a tool the bullet
+  // already names is not added again.
+  const plainBullet = bullet.replace(/\*\*/g, '').toLowerCase();
+  const names = allNames.filter((name) => !new RegExp(`(?<![a-z0-9])${name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9+#])`).test(plainBullet));
+  if (!names.length) return bullet;
   const bold = names.map((name) => `**${name}**`);
   const store = category === 'Databases' && STORE_RE.exec(bullet);
   if (store) {
@@ -564,6 +630,15 @@ function weaveInto(bullet, names, { fit = /$^/, category = '' } = {}) {
   }
   if (category === 'LLM & GenAI' && LLM_STEP_RE.test(bullet)) {
     return bullet.replace(LLM_STEP_RE, (step) => `${step} through ${joinList(bold)}`);
+  }
+  const bi = category === 'BI & Visualization' && BI_NAME_RE.exec(bullet);
+  if (bi) {
+    // "**Power BI dashboards**" is one bold phrase, so the new name stays plain in it.
+    const whole = bi[1] && !bi[3];
+    return bullet.replace(BI_NAME_RE, (match, open = '', name, close = '') => `${open}${joinList([`${name}${close}`, ...(whole ? names : bold)])}`);
+  }
+  if (category === 'DevOps & MLOps' && CICD_SUBJECT_RE.test(bullet) && !/\bwith\b/.test(bullet)) {
+    return bullet.replace(CICD_SUBJECT_RE, (subject) => `${subject} with ${joinList(bold)}`);
   }
   const list = TOOL_LIST_RE.exec(bullet);
   if (list) {
@@ -591,6 +666,36 @@ export function isMethodTerm(keyword = {}) {
   return METHOD_CATEGORIES.has(keyword.category) || CONCEPT_RE.test(keyword.name || '');
 }
 
+function kindsFit(group, bullet) {
+  const plain = bullet.replace(/\*\*/g, '');
+  return group.every((keyword) => fitsWork(weaveCategory(keyword), plain));
+}
+
+const DASHBOARD_LEAD_RE = /^[^,.;]{0,70}\bdashboards?\b/i;
+
+// Tools that belong to the same sentence share one: SQL, dbt, and PostgreSQL
+// all build "data pipelines", and R and PyTorch both build "forecasting models",
+// so the role gets one full bullet instead of two half-matching ones.
+const FAMILIES = [
+  ['Data processing', ['Query languages', 'Databases']],
+  ['Statistical computing', ['Frameworks & Libraries']],
+];
+
+function mergeFamilies(groups, perBullet) {
+  const out = new Map(groups);
+  for (const [lead, others] of FAMILIES) {
+    const members = [lead, ...others].filter((category) => out.has(category));
+    if (members.length < 2) continue;
+    const first = [...out.keys()].find((category) => members.includes(category));
+    const merged = [...out.entries()].filter(([category]) => members.includes(category)).flatMap(([, list]) => list).slice(0, perBullet);
+    const entries = [...out.entries()].filter(([category]) => category === first || !members.includes(category))
+      .map(([category, list]) => (category === first ? [lead, merged] : [category, list]));
+    out.clear();
+    for (const [category, list] of entries) out.set(category, list);
+  }
+  return out;
+}
+
 /**
  * Name the job's missing tools inside the latest role's real bullets
  * ("…using **Azure Functions**, Python, and **C++**") instead of a generic
@@ -604,36 +709,71 @@ export function isMethodTerm(keyword = {}) {
  *   bullet could take.
  */
 export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet = 3 } = {}) {
-  const groups = toolGroups(keywords, perBullet);
   // A role that names its cloud (Lisinski: Azure) never gains another one:
   // "Power BI and AWS" on an Azure role is a claim the other bullets contradict.
-  if (cloudsIn(bullets.join(' ')).size) groups.delete('Cloud');
+  const roleClouds = cloudsIn(bullets.join(' '));
+  const groups = mergeFamilies(toolGroups(
+    keywords.filter((keyword) => !roleClouds.size || [...cloudsIn(keyword.name)].every((cloud) => roleClouds.has(cloud))),
+    perBullet,
+  ), perBullet);
+  if (roleClouds.size) groups.delete('Cloud');
+  const warehouse = groups.get('Data warehouse');
+  groups.delete('Data warehouse');
   const out = [...bullets];
   const woven = [];
   const used = [];
   const placed = new Set();
-  for (const [category, group] of [...groups.entries()].slice(0, limit)) {
+  const queue = [...groups.entries()].slice(0, limit);
+  // R and the ML libraries share one bullet when they fit; what did not fit
+  // gets one more try in another bullet ("sentiment analysis using … PyTorch").
+  let retried = false;
+  for (let at = 0; at < queue.length || !retried; at += 1) {
+    if (at >= queue.length) {
+      retried = true;
+      if (!queue.some(([category]) => FAMILIES.some(([lead, others]) => [lead, ...others].includes(category)))) break;
+      for (const category of ['Frameworks & Libraries', 'Statistical computing']) {
+        const left = keywords.filter((keyword) => !placed.has(keyword) && weaveCategory(keyword) === category && isWeavable(keyword));
+        if (left.length) queue.push([category, left.slice(0, 2)]);
+      }
+      if (at >= queue.length) break;
+    }
+    const [category, group] = queue[at];
     const names = group.map((keyword) => DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
     const fit = WEAVE_FIT[category];
+    // A long bullet takes fewer tools rather than none.
+    const room = out.some((bullet) => kindsFit(group, bullet) && plainLength(weaveInto(bullet, names, { fit, category })) <= MAX_WOVEN_LENGTH);
+    if (!room && group.length > 1) {
+      group.pop();
+      names.pop();
+      if (!out.some((bullet) => kindsFit(group, bullet) && plainLength(weaveInto(bullet, names, { fit, category })) <= MAX_WOVEN_LENGTH) && group.length > 1) {
+        group.pop();
+        names.pop();
+      }
+    }
+    const kinds = [...new Set(group.map((keyword) => weaveCategory(keyword)))];
+    const weave = (bullet) => weaveInto(bullet, names, { fit, category });
     let best = -1;
     let bestScore = -Infinity;
     out.forEach((bullet, index) => {
-      if (woven.includes(index) || !fitsWork(category, bullet.replace(/\*\*/g, ''))) return;
-      if (plainLength(weaveInto(bullet, names, { fit })) > MAX_WOVEN_LENGTH) return;
+      const plain = bullet.replace(/\*\*/g, '');
+      if ((woven.includes(index) && !retried) || !kinds.every((kind) => fitsWork(kind, plain))) return;
+      if (plainLength(weave(bullet)) > MAX_WOVEN_LENGTH) return;
       // Only a bullet whose subject is this kind of work, or that already
       // lists its tools, takes the skill. Tacked onto the end of another
       // bullet ("…across all production environments, using PyTorch") it
       // reads as keyword stuffing, so the summary and Skills carry it instead.
-      const subject = fittingSubject(bullet, fit) ? 4 : 0;
+      const named = (category === 'BI & Visualization' && BI_NAME_RE.test(bullet))
+        || (category === 'DevOps & MLOps' && CICD_SUBJECT_RE.test(bullet));
+      const subject = named || fittingSubject(bullet, fit) ? 4 : 0;
       const list = TOOL_LIST_RE.test(bullet) ? 3 : 0;
       if (!subject && !list) return;
       // A dashboard tool joins only a bullet about dashboards or reports, not
       // the build tools of one that mentions "reporting" in passing
       // ("sentiment analysis using Azure Functions, Python, and Tableau").
-      if (category === 'BI & Visualization' && !subject) return;
+      if (category === 'BI & Visualization' && !subject && !DASHBOARD_LEAD_RE.test(plain)) return;
       // "Power BI dashboards with Tableau": a bullet that already names a tool
       // of this kind does not take a rival one unless it lists its tools.
-      if (!list && TERMS.some((term) => term.category === category && countTerm(bullet, term) > 0)) return;
+      if (!list && !named && TERMS.some((term) => term.category === category && countTerm(bullet, term) > 0)) return;
       // Earlier bullets are read first.
       const score = 10 - index + subject + list;
       if (score > bestScore) {
@@ -642,10 +782,28 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
       }
     });
     if (best < 0) continue;
-    out[best] = weaveInto(out[best], names, { fit });
+    out[best] = weave(out[best]);
     woven.push(best);
     used.push(...names);
     for (const keyword of group) placed.add(keyword);
+  }
+  // A warehouse is where the pipeline lands, not a tool it is written in:
+  // "… using Azure Functions, Python, and SQL, with Amazon Redshift as the
+  // reporting warehouse, optimizing …".
+  if (warehouse) {
+    const name = warehouse[0].name;
+    const at = out.findIndex((bullet) => TOOL_LIST_RE.test(bullet) && /\bdata\s+pipelines?\b|\betl\b/i.test(bullet.replace(/\*\*/g, ''))
+      && fitsWork('Data warehouse', bullet.replace(/\*\*/g, ''))
+      && plainLength(bullet) + name.length + 32 <= MAX_WOVEN_LENGTH + 20);
+    if (at >= 0) {
+      out[at] = out[at].replace(TOOL_LIST_RE, (list) => {
+        const ending = /\.+$/.exec(list)?.[0] || '';
+        return `${list.slice(0, list.length - ending.length)}, with **${name}** as the reporting warehouse${ending}`;
+      });
+      if (!woven.includes(at)) woven.push(at);
+      used.push(name);
+      placed.add(warehouse[0]);
+    }
   }
   return { bullets: out, woven, used, rest: keywords.filter((keyword) => !placed.has(keyword)) };
 }
@@ -662,6 +820,7 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
  */
 export function weaveProjects(projects = [], keywords = [], { perBullet = 2, limit = 3, projectCap = Infinity, bulletCap = Infinity } = {}) {
   const groups = toolGroups(keywords, perBullet);
+  groups.delete('Data warehouse');
   const out = projects.map((project) => ({ ...project, bullets: [...(project.bullets || [])] }));
   const taken = new Set();
   const used = [];
@@ -688,9 +847,10 @@ export function weaveProjects(projects = [], keywords = [], { perBullet = 2, lim
         const tacked = /(?:, using| with) \*\*[^.;]*\.$/.test(next) && next.startsWith(bullet.replace(/[.\s]+$/, ''));
         // "…; deployed on Cloud Run with Telegram alerts, using LangChain"
         // ties the tool to the wrong clause.
-        // A language at the end ("auditability of AI responses, using C#")
-        // explains nothing; a services bullet names it instead.
-        if (tacked && (plain.includes(';') || category === 'Languages')) return;
+        // A dashboard tool or a cloud at the end ("automated operations, using
+        // Looker") explains nothing either.
+        if (tacked && (plain.includes(';') || ['BI & Visualization', 'Cloud', 'Statistical computing', 'Frameworks & Libraries'].includes(category))) return;
+        if (category === 'BI & Visualization' && !BI_NAME_RE.test(bullet) && !DASHBOARD_LEAD_RE.test(plain)) return;
         // Earlier projects and bullets are read first; a tool list or a
         // fitting subject reads better than a tool added at the end.
         const score = 20 - p * 4 - b + (TOOL_LIST_RE.test(bullet) ? 3 : 0) + (fittingSubject(bullet, fit) ? 2 : 0) - (tacked ? 5 : 0);
@@ -750,6 +910,8 @@ export function responsibilityBullets(jd = '', { existing = [], limit = 3, evide
     if (evidence && !TERMS.some((term) => countTerm(bullet, term) > 0 && countTerm(evidence, term) > 0)) return;
     if (!backedByResume(bullet, evidenceWords)) return;
     if (roleClouds.size && [...cloudsIn(bullet)].some((cloud) => !roleClouds.has(cloud))) return;
+    if (existing.length && foreignWork(bullet, existing.join(' '))) return;
+    if (SERVICE_LANGUAGES.filter((language) => language.test(bullet)).length >= 2) return;
     const score = hits + (inResponsibilities ? 2 : 0) - (WEAK_START_RE.test(bullet) ? 3 : 0);
     candidates.push({ bullet, score, index });
   });

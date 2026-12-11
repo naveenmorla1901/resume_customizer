@@ -136,6 +136,16 @@ export function tidyProjectBullets(bullets = [], masterBullets = []) {
     .map(({ bullet }) => bullet);
 }
 
+/**
+ * Repair a tool list that ran into the next clause: "LangChain, RAG, MLOps,
+ * and with hands-on Azure" -> "LangChain, RAG, and MLOps, with hands-on Azure".
+ */
+export function tidySummary(summary = '') {
+  return String(summary || '')
+    .replace(/,\s+(?:and\s+)?([^,.;]+),\s+and\s+(with|plus)\s+hands-on\b/g, ', and $1, $2 hands-on')
+    .replace(/\bArtificial Intelligence and Machine Learning\b/g, 'AI and Machine Learning');
+}
+
 export function polishPlan(plan = {}, master = {}) {
   let scales = 0;
   let verbs = 0;
@@ -153,5 +163,5 @@ export function polishPlan(plan = {}, master = {}) {
   const notes = [...(plan.notes || [])];
   if (scales) notes.push(`Removed ${scales} repeated number${scales === 1 ? '' : 's'} within a role, so each scale figure appears once.`);
   if (verbs) notes.push(`Changed ${verbs} repeated opening verb${verbs === 1 ? '' : 's'} within a role.`);
-  return { ...plan, experience, projects, notes };
+  return { ...plan, summary: tidySummary(plan.summary), experience, projects, notes };
 }

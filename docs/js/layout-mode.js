@@ -126,12 +126,17 @@ export function describeDecision(format) {
   return `Chose ${what}${why ? ` because ${why}` : ''}.${grad}`;
 }
 
+/** "Data Science / Artificial Intelligence" wraps the one-page row; "AI" fits. */
+function shortDegree(degree = '') {
+  return String(degree).replace(/\bArtificial Intelligence\b/g, 'AI');
+}
+
 /** Education entries to show for this format. */
 export function educationFor(master = {}, format = null) {
   const grad = Boolean(format?.grad);
   return educationList(master.education)
     .filter((entry) => entry.showFor !== 'early-career' || grad)
-    .map((entry) => (format?.pages === 1 ? { ...entry, coursework: '' } : entry));
+    .map((entry) => (format?.pages === 1 ? { ...entry, degree: shortDegree(entry.degree), coursework: '' } : entry));
 }
 
 function titleCaseSchool(value = '') {
@@ -150,9 +155,11 @@ export function enrollmentSentence(master = {}, format = null) {
   const school = titleCaseSchool(String(entry.school).split(',')[0]);
   const end = String(entry.dates || '').split(/\s*[-–—]\s*/)[1]?.replace(/\(.*?\)/g, '').trim();
   const article = /^[aeiouAEIOU]|^M\.S\.|^MS\b|^M\.Sc/.test(entry.degree) ? 'an' : 'a';
-  return `Currently pursuing ${article} **${entry.degree}** at ${school}${end ? ` (expected ${end})` : ''}.`;
+  return `Currently pursuing ${article} **${shortDegree(entry.degree)}** at ${school}${end ? ` (expected ${end})` : ''}.`;
 }
 
+const CICD_RE = /\bci\/cd\b/i;
+const TWO_PAGE_MIN_LATEST = 5;
 export const TWO_PAGE_YEARS = '5+';
 // Two pages: 4-5 summary lines (about 150 characters each at 9.5pt).
 export const TWO_PAGE_SUMMARY_MIN = 540;
@@ -261,7 +268,7 @@ export const SUMMARY_LINE_CHARS = { 1: 128, 2: 124 };
  */
 export function fillSummaryLines(summary = '', { pages = 1, master = {}, report = null, companies = [], reserve = 0 } = {}) {
   const line = SUMMARY_LINE_CHARS[pages === 1 ? 1 : 2];
-  const [minLines, maxLines] = pages === 1 ? [2, 3] : [4, 4];
+  const [minLines, maxLines] = pages === 1 ? [3, 3] : [4, 4];
   const max = maxLines * line - 6 - reserve;
   let value = normalizeText(summary);
   if (value.length > max) value = trimSkillLists(value, max);
@@ -299,7 +306,7 @@ export function fillSummaryLines(summary = '', { pages = 1, master = {}, report 
     if (closers.length) value = `${value} ${closers[0]}`;
   }
   const count = lines(value.length);
-  if (count > minLines && fill(value.length) < 0.34) {
+  if (count > Math.min(minLines, 2) && pages === 1 && fill(value.length) < 0.34) {
     const shorter = shrinkSummary(value, (count - 1) * line - 6 - reserve);
     if (shorter.length >= 200) value = shorter;
   }
@@ -387,8 +394,18 @@ function metricsOf(text = '') {
  * metric ("50,000+") from appearing in more than two bullets. A recruiter
  * reads repetition as padding.
  */
-export function dedupeRoleBullets(bullets = [], jdLead = 0, { maxMetricUses = 2 } = {}) {
-  const lead = bullets.slice(0, jdLead);
+export function dedupeRoleBullets(bullets = [], jdLead = 0, { maxMetricUses = 2, originals = [] } = {}) {
+  // A resume bullet with the job's tools woven in is still the real one.
+  const isOwn = (bullet) => originals.some((original) => overlap(bullet, original) >= 0.5);
+  // Between a job-led bullet and a real one that says the same thing with
+  // numbers, the one with numbers stays.
+  const lead = bullets.slice(0, jdLead).filter((bullet, index) => (
+    metricsOf(bullet).length
+    || !bullets.some((other, at) => at !== index && metricsOf(other).length && overlap(bullet, other) >= 0.5)
+  ))
+    // One CI/CD bullet per role: the real one names what it deployed.
+    .filter((bullet) => !(CICD_RE.test(bullet) && !isOwn(bullet)
+      && bullets.some((other) => other !== bullet && CICD_RE.test(other) && isOwn(other))));
   const own = bullets.slice(jdLead);
   const uses = new Map();
   const count = (text) => metricsOf(text).forEach((m) => uses.set(m, (uses.get(m) || 0) + 1));
@@ -407,7 +424,7 @@ export function dedupeRoleBullets(bullets = [], jdLead = 0, { maxMetricUses = 2 
   }
   // Never leave the role with fewer of its own bullets than one.
   if (!keptOwn.length && dropped.length) keptOwn.push(dropped.shift());
-  return { bullets: [...lead, ...keptOwn, ...dropped], kept: lead.length + keptOwn.length, dropped: dropped.length };
+  return { bullets: [...lead, ...keptOwn, ...dropped], kept: lead.length + keptOwn.length, dropped: dropped.length, jdLead: lead.length };
 }
 
 /**
@@ -521,6 +538,61 @@ export function regroupSkills(skills = [], master = {}) {
   return groups.filter((group) => group.items.length);
 }
 
+// The degree sentence is added once, by applyFormat. DeepSeek's own copy, or a
+// cut one ("Currently pursuing an M.S."), goes first.
+function dropEnrollment(summary) {
+  return normalizeText(summary.replace(/\s*\b(?:Currently|Now) pursuing\b.*?\.(?=\s+(?:\*\*)?[A-Z]|\s*$)/g, ' '));
+}
+
+const SKILL_NAMES = { bayesian: 'Bayesian Methods' };
+// Where a lone skill goes when its own row would hold nothing else.
+const ROW_FALLBACKS = {
+  'Cloud': ['Cloud', 'Cloud & DevOps', 'Databases', 'DevOps & MLOps'],
+  'Databases': ['Databases', 'Cloud', 'Cloud & DevOps', 'Data & Analytics'],
+  'Data & Analytics': ['Data & Analytics', 'AI & ML', 'Statistics & Algorithms'],
+  'BI & Visualization': ['BI & Visualization', 'Data & Analytics', 'Frameworks & Libraries'],
+  'LLM & GenAI': ['LLM & Vector Stack', 'AI & ML'],
+  'ML & AI': ['AI & ML', 'Statistics & Algorithms'],
+  'DevOps & MLOps': ['DevOps & MLOps', 'Cloud & DevOps', 'Cloud'],
+  'Statistics': ['Statistics & Algorithms', 'AI & ML'],
+  'Frameworks & Libraries': ['Frameworks & Libraries', 'AI & ML'],
+  'Languages': ['Languages', 'Frameworks & Libraries'],
+  'Practices': ['DevOps & MLOps', 'Cloud & DevOps', 'AI & ML'],
+};
+
+/**
+ * Skills rows a recruiter can scan: the rows the job asks for most come
+ * first, no row holds a single item, and Additional Skills stays last.
+ */
+export function tidySkillRows(skills = [], keywords = []) {
+  const terms = keywords.filter((k) => k.score !== false).map((k) => ({
+    weight: (Number(k.weight) || 1) * (k.required ? 1.5 : 1),
+    re: new RegExp(`(?<![a-z0-9])${k.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i'),
+  }));
+  let rows = skills.map((group) => ({ ...group, items: unique((group.items || []).map((item) => SKILL_NAMES[String(item).toLowerCase()] || item)) }));
+  for (const row of [...rows]) {
+    // "Data & Analytics: Business Intelligence, Data Science" is as thin as one item.
+    if (!row.items.length || row.items.length > (row.label === 'Data & Analytics' ? 2 : 1)) continue;
+    const item = row.items[0];
+    const term = TAXONOMY.find((entry) => entry.name.toLowerCase() === String(item).toLowerCase());
+    const category = term?.category || Object.keys(ROW_FALLBACKS).find((name) => ROW_FALLBACKS[name][0] === row.label);
+    const target = (ROW_FALLBACKS[category] || [])
+      .map((label) => rows.find((other) => other !== row && other.label === label))
+      .find(Boolean) || (row.label !== 'Additional Skills' && rows.find((other) => other.label === 'Additional Skills'));
+    if (!target) continue;
+    // After the job's own terms, so trimming a long row does not lose it first.
+    const at = target.items.findIndex((other) => !terms.some((t) => t.re.test(other)));
+    target.items.splice(at < 0 ? target.items.length : at, 0, ...row.items.filter((name) => !target.items.includes(name)));
+    rows = rows.filter((other) => other !== row);
+  }
+  const score = (row) => terms.reduce((sum, term) => sum + (row.items.some((item) => term.re.test(String(item))) ? term.weight : 0), 0);
+  return rows
+    .map((row, index) => ({ row, index, score: score(row) + (row.label === 'Languages' ? 0.01 : 0) }))
+    .sort((a, b) => Number(a.row.label === 'Additional Skills') - Number(b.row.label === 'Additional Skills')
+      || b.score - a.score || a.index - b.index)
+    .map(({ row }) => row);
+}
+
 /**
  * Apply the chosen format to a tailored plan. Runs after the title, JD
  * bullet, and keyword passes and before the page fitter.
@@ -535,18 +607,22 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
   if (guard.removed) {
     next.notes.push(`Removed ${guard.removed} line${guard.removed === 1 ? '' : 's'} that named ${companies.join(' / ')}, the hiring company. Your experience only describes your own employers.`);
   }
-  let summary = cleanSummaryOpening(normalizeText(plan.summary || ''), format);
+  let summary = cleanSummaryOpening(dropEnrollment(normalizeText(plan.summary || '')), format);
 
   // Both formats: no repeated latest-role bullets, and no lost JD tools.
   let deduped = 0;
   next.experience = (plan.experience || []).map((role, index) => {
     if (index !== 0 || !role.jdLead) return role;
-    const result = dedupeRoleBullets(role.bullets || [], role.jdLead);
+    const result = dedupeRoleBullets(role.bullets || [], role.jdLead, {
+      originals: (master.experience || []).find((item) => item.id === role.id)?.bullets || [],
+    });
     deduped = result.dropped;
-    return { ...role, bullets: format.pages === 1 ? result.bullets.slice(0, result.kept) : result.bullets };
+    // Two pages keep a full latest role, but never a sixth bullet that repeats.
+    const count = format.pages === 1 ? result.kept : Math.max(result.kept, TWO_PAGE_MIN_LATEST);
+    return { ...role, bullets: result.bullets.slice(0, count), jdLead: result.jdLead };
   });
   if (deduped) {
-    next.notes.push(`Moved ${deduped} latest-role bullet${deduped === 1 ? '' : 's'} that repeated a job-description bullet or metric ${format.pages === 1 ? 'off the page' : 'to the end of the role'}.`);
+    next.notes.push(`Moved ${deduped} latest-role bullet${deduped === 1 ? '' : 's'} that repeated another bullet or metric out of the way.`);
   }
   const ensured = ensureJdSkills(regroupSkills(plan.skills || [], master), master, keywords);
   next.skills = ensured.skills;
@@ -617,6 +693,7 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
     companies,
     reserve: enrollment ? enrollment.length + 1 : 0,
   });
+  next.skills = tidySkillRows(next.skills, keywords);
   if (enrollment) summary = `${summary} ${enrollment}`;
   next.summary = emphasizeSummaryText(summary, keywords, format.pages === 1 ? 4 : 5);
   next.notes.unshift(describeDecision(format));

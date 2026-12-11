@@ -51,7 +51,7 @@ export const PROJECT_LIBRARY = [
   },
   {
     id: 'auto-scrapper',
-    name: 'Auto Scrapper',
+    name: 'Auto Scraper',
     tech: 'LangChain, Playwright, BeautifulSoup, FastAPI, Docker, Gemini, OpenAI, Claude',
     link: 'https://github.com/naveenmorla1901/auto-scrapper',
     featured: true,

@@ -154,6 +154,17 @@ function extractHyperlinks(documentXml, relsXml) {
   return links;
 }
 
+function cleanEducation(entry = {}) {
+  return {
+    school: String(entry?.school || ''),
+    dates: String(entry?.dates || ''),
+    degree: String(entry?.degree || ''),
+    coursework: String(entry?.coursework || ''),
+    ...(entry?.inProgress ? { inProgress: true } : {}),
+    ...(entry?.showFor ? { showFor: String(entry.showFor) } : {}),
+  };
+}
+
 export function normalizeImportedMaster(raw = {}) {
   const data = raw.master || raw.resume || raw;
   if (!data || typeof data !== 'object') throw new Error('That JSON file does not contain a resume object.');
@@ -205,12 +216,9 @@ export function normalizeImportedMaster(raw = {}) {
     experience,
     projects,
     skills,
-    education: {
-      school: String(data.education?.school || ''),
-      dates: String(data.education?.dates || ''),
-      degree: String(data.education?.degree || ''),
-      coursework: String(data.education?.coursework || ''),
-    },
+    // One school (older files) or a list, with the flags that show the
+    // in-progress degree on grad and intern resumes only.
+    education: Array.isArray(data.education) ? data.education.map(cleanEducation) : cleanEducation(data.education),
     certifications: (Array.isArray(data.certifications) ? data.certifications : [])
       .map((cert) => (typeof cert === 'string' ? { org: '', items: cert } : { org: String(cert.org || ''), items: String(cert.items || '') }))
       .filter((cert) => cert.items),

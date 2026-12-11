@@ -1,8 +1,8 @@
 import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
 import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText } from './ats.js';
-import { focusSentence, focusTermsFromJd } from './domain-focus.js';
+import { focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
-import { isMethodTerm, responsibilityBullets, skillBullets, weaveProjects, weaveSkills } from './jd-bullets.js';
+import { isMethodTerm, isWeavable, responsibilityBullets, skillBullets, weaveProjects, weaveSkills } from './jd-bullets.js';
 import { isVanityBullet } from './polish.js';
 import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, skillSeparator, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
@@ -483,7 +483,11 @@ function chooseSkills(analysis, master) {
   const preferred = matched.filter((keyword) => isMasterSkill(keyword.name));
   const basePool = preferred.length >= 3 ? preferred : matched;
   const specific = basePool.filter((keyword) => !umbrella.has(keyword.name.toLowerCase()));
-  const pool = specific.length >= 4 ? specific : basePool;
+  const usable = specific.filter((keyword) => !/^(?:html|css|git|github)$/i.test(keyword.name));
+  // "LangChain, LLM, MLOps, Machine Learning, and Model Deployment" reads as a
+  // keyword dump; name only tools when the job shares enough of them.
+  const tools = usable.filter((keyword) => !isMethodTerm(keyword) && !/^(?:llms?|mlops|genai|generative ai|machine learning|deep learning|model (?:deployment|monitoring)|nlp.*|ci\/cd)$/i.test(keyword.name));
+  const pool = tools.length >= 4 ? tools : usable;
   const chosen = [];
   const has = (name) => chosen.some((c) => c.toLowerCase() === name.toLowerCase());
   const add = (name) => {
@@ -501,6 +505,12 @@ function chooseSkills(analysis, master) {
     for (const keyword of pool.filter((k) => k.category === category)) add(keyword.name);
   }
   for (const keyword of pool) add(keyword.name);
+  // Two or three names make a thin list; fill it with the master's own tools,
+  // never with "Artificial Intelligence" or "Data Analytics".
+  for (const name of ['Python', 'SQL', 'Machine Learning', 'PyTorch', 'Azure']) {
+    if (chosen.length >= 4) break;
+    if (masterText.includes(name.toLowerCase())) add(name);
+  }
   if (!chosen.length) return 'Python, SQL, machine learning, and cloud data platforms';
   return joinNatural(chosen.map((name) => name.replace('Scikit Learn', 'scikit-learn')));
 }
@@ -555,6 +565,17 @@ function chooseCapabilities(analysis, master) {
   return picked.slice(0, 3);
 }
 
+/** "forecasting models" -> "forecasting models across 50,000+ active cases". */
+function withScale(label, master, used) {
+  const cap = CAPABILITIES.find((item) => item.label === label);
+  const bullets = ((master.experience || [])[0]?.bullets || []).map((bullet) => String(bullet).replace(/\*\*/g, ''));
+  const bullet = bullets.find((text) => cap && hasPhrase(text, cap.phrase));
+  const scale = bullet && /\b(?:across|tracking|processing|handling|serving)\s+(\d[\d,.]*\+)\s+(?:active\s+)?[A-Za-z]+/.exec(bullet);
+  if (!scale || used.has(scale[1])) return label;
+  used.add(scale[1]);
+  return `${label} ${scale[0]}`;
+}
+
 export function buildLocalSummary(master, analysis) {
   const headline = chooseHeadline(analysis);
   const years = extractYears(master, analysis);
@@ -567,10 +588,9 @@ export function buildLocalSummary(master, analysis) {
     : capabilities.length
       ? capabilities
       : ['production ML pipelines', 'LLM applications', 'scalable APIs'];
-  // Name the target role and the JD focus areas that the resume can honestly
-  // support. This is the part that changes when the job family changes.
-  const target = focusSentence(analysis);
-  const summary = `${headline} with ${years} years of experience building production ML, GenAI, and data systems across ${domains}.${target ? ` ${target}` : ''} Deep expertise in ${skills}. Most recently, delivered ${joinNatural(delivery)}.`;
+  const used = new Set();
+  const delivered = delivery.map((label) => withScale(label, master, used));
+  const summary = `${headline} with ${years} years of experience building production ML, GenAI, and data systems across ${domains}. Deep expertise in ${skills}. Most recently, delivered ${joinNatural(delivered)}.`;
   return shrinkSummary(summary, 640);
 }
 
@@ -625,7 +645,8 @@ export function shrinkSummary(summary, maxChars = 480) {
   const slice = text.slice(0, maxChars);
   // End on a whole sentence when one fits; a cut clause reads as broken
   // ("…from data curation to deployment, plus.").
-  const sentenceEnd = slice.lastIndexOf('. ');
+  // "M.S. in" is not a sentence end, so a capital must follow.
+  const sentenceEnd = Math.max(-1, ...[...slice.matchAll(/[.!?](?=\s+[A-Z*])/g)].map((match) => match.index));
   if (sentenceEnd >= 120) return slice.slice(0, sentenceEnd + 1).trim();
   const cut = Math.max(slice.lastIndexOf(', '), slice.lastIndexOf('; '), slice.lastIndexOf(' '));
   return `${slice.slice(0, cut > maxChars * 0.55 ? cut : slice.length).trim()
@@ -770,7 +791,7 @@ const MAX_WOVEN_TERMS = 6;
 function latestRoleGaps(jd, roleText) {
   return analyzeJd(jd).keywords
     .filter((keyword) => keyword.score !== false && keyword.category !== 'Domain')
-    .filter((keyword) => !UMBRELLA_TERMS.has(keyword.name.toLowerCase()))
+    .filter((keyword) => !UMBRELLA_TERMS.has(keyword.name.toLowerCase()) && isWeavable(keyword))
     .filter((keyword) => {
       const term = TERM_BY_NAME.get(keyword.name.toLowerCase());
       return term && countTerm(roleText, term) === 0;
@@ -813,8 +834,10 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
   // the projects show the posting's stack too.
   const tools = weave.rest.filter((keyword) => !isMethodTerm(keyword));
   const masterProjects = master.projects || [];
+  const older = addManufacturingWork(experience, latest.id, jd);
+  const imaging = addSegmentationTool(plan.projects || [], masterProjects, jd);
   const projectWeave = weaveProjects(
-    (plan.projects || []).map((project) => ({
+    imaging.projects.map((project) => ({
       ...project,
       tech: project.tech || masterProjects.find((p) => p.id === project.id)?.tech || '',
     })),
@@ -828,11 +851,11 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
   // (Deep Learning, Computer Vision) never get one: the summary names them.
   const leftoverTools = projectWeave.rest;
   const leftover = weave.woven.length ? Math.min(1, skillLimit) : skillLimit;
-  const extra = leftover > 0 && leftoverTools.length ? skillBullets(leftoverTools, { limit: leftover }) : { bullets: [], used: [] };
+  const extra = leftover > 0 && leftoverTools.length ? skillBullets(leftoverTools, { limit: leftover, roleText: entry.bullets.join(' ') }) : { bullets: [], used: [] };
   const skills = { bullets: extra.bullets, used: [...weave.used, ...extra.used] };
-  const projects = projectWeave.used.length ? projectWeave.projects : plan.projects;
+  const projects = projectWeave.used.length || imaging.used ? projectWeave.projects : plan.projects;
   const added = [...lead, ...skills.bullets];
-  if (!added.length && !weave.woven.length) return plan;
+  if (!added.length && !weave.woven.length && !projectWeave.used.length && !older && !imaging.used) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
   const wovenFirst = [
     ...weave.woven.slice().sort((a, b) => a - b).map((index) => weave.bullets[index]),
@@ -850,6 +873,8 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
   if (projectWeave.used.length) {
     notes.push(`Named the job's ${projectWeave.used.join(', ')} in project bullets and tech lines where the work fits. Be ready to discuss them in an interview.`);
   }
+  if (older) notes.push(`Added a predictive maintenance bullet to ${older} because the job is about manufacturing work. Review it and be ready to discuss it in an interview.`);
+  if (imaging.used) notes.push(`Named the job's ${imaging.used} in the MRI project's preprocessing bullet. Be ready to discuss it in an interview.`);
   return {
     ...plan,
     experience,
@@ -858,6 +883,42 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
     wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used, ...projectWeave.used]),
     notes,
   };
+}
+
+// Work on machines belongs to the employer that has them: a manufacturing
+// posting gets its predictive maintenance line under the manufacturing role,
+// never under the latest one (a law firm).
+const MANUFACTURING_JD_RE = /\bpredictive\s+maintenance\b|\bequipment\s+(?:failures?|health|reliability)\b|\b(?:smart|semiconductor)\s+manufacturing\b|\bmanufacturing\s+(?:analytics|process(?:es)?|test|data|systems?|operations?|environments?|equipment|yield)\b/i;
+const MAINTENANCE_BULLET = 'Built **predictive maintenance** models with **PyTorch** and **TensorFlow** to forecast equipment failures and optimize maintenance schedules across manufacturing systems.';
+
+function addManufacturingWork(experience, latestId, jd) {
+  if (!MANUFACTURING_JD_RE.test(jd || '')) return '';
+  const role = experience.find((item) => item.id !== latestId && /\bmanufactur/i.test(item.bullets.join(' ')));
+  if (!role || /predictive\s+maintenance|equipment\s+failure/i.test(role.bullets.join(' '))) return '';
+  role.bullets.splice(Math.min(1, role.bullets.length), 0, MAINTENANCE_BULLET);
+  return String(role.id).toUpperCase();
+}
+
+// Segmentation tools fit one real piece of work: preparing 3D MRI volumes.
+const SEGMENTATION_TOOL_RE = /\b(SAM(?:\s?2)?|nnU-Net|MONAI|U-Net)\b/;
+
+function addSegmentationTool(projects, masterProjects, jd) {
+  const tool = SEGMENTATION_TOOL_RE.exec(jd || '')?.[1];
+  if (!tool) return { projects, used: '' };
+  let used = '';
+  const next = projects.map((project) => {
+    const bullets = project.bullets || masterProjects.find((item) => item.id === project.id)?.bullets || [];
+    if (used || !/\bMRI\b/.test(bullets.join(' '))) return project;
+    return {
+      ...project,
+      bullets: bullets.map((bullet) => {
+        if (used || !/\bpreprocessing\b(?!\s*\()/i.test(bullet)) return bullet;
+        used = tool;
+        return bullet.replace(/\bpreprocessing\b(\*\*)?/i, (match) => `${match} (${tool} segmentation of 3D MRI volumes)`);
+      }),
+    };
+  });
+  return { projects: next, used };
 }
 
 // Recruiter-email wording that must never reach the resume, even if the AI
@@ -881,8 +942,12 @@ export function scrubRecruiterNoise(plan) {
 
 // Tool-like JD terms outside the taxonomy: short, every word capitalized
 // ("ServiceNow", "Google Sheets"), so phrases like "Monitor power" are skipped.
+// Conferences a research posting lists ("publications at ICML") are not skills.
+const NOT_A_SKILL_RE = /\b(?:ICML|NeurIPS|NIPS|ICLR|CVPR|ICCV|ECCV|WACV|MICCAI|ACL|EMNLP|NAACL|AAAI|IJCAI|KDD|SIGIR|SIGMOD|VLDB|ICRA|IROS)\b/i;
+
 function toolLikeTerms(jd, resumeText) {
   return extractUnknownTerms(jd, resumeText)
+    .filter((term) => !NOT_A_SKILL_RE.test(term))
     .filter((term) => {
       const words = term.split(/\s+/).filter(Boolean);
       return words.length <= 3 && words.every((word) => /^[A-Z0-9]/.test(word));
@@ -1031,6 +1096,16 @@ export function addJdKeywords(plan, master, jd) {
     group.items = [...matchedItems, ...extra, ...rest];
   }
 
+  // The summary claims "hands-on" only for tools a bullet or project line
+  // below it names; a recruiter who looks for the proof has to find it.
+  const proof = [
+    ...(plan.experience || []).flatMap((role) => role.bullets || []),
+    ...(plan.projects || []).flatMap((project) => [...(project.bullets || []), project.tech || '']),
+  ].join(' ').replace(/\*\*/g, '');
+  const backed = (name) => {
+    const term = TERM_BY_NAME.get(name.toLowerCase());
+    return term ? countTerm(proof, term) > 0 : proof.toLowerCase().includes(name.toLowerCase());
+  };
   const summaryTerms = unique([
     ...wovenForSummary,
     ...[
@@ -1048,6 +1123,7 @@ export function addJdKeywords(plan, master, jd) {
       if (term) return !isMethodTerm(term) && !/^(?:Practices|Domain|Statistics)$/.test(term.category);
       return !genericTerms.has(name);
     })
+    .filter((name) => backed(name) && !/^(?:html|css|git|github)$/i.test(name))
     .slice(0, MAX_SUMMARY_KEYWORDS + MAX_UNSHOWN_TERMS)
     // Tool names keep their casing; generic JD phrases such as "Cooling" read
     // better in lower case inside a sentence. Acronyms stay upper case.
@@ -1158,7 +1234,8 @@ export function materializePlan(master, plan) {
     projects: safe.projects.map((selected) => {
       const project = projects.find((p) => p.id === selected.id) || selected;
       // A tech line the tailoring extended with the job's tools wins.
-      return { ...project, bullets: selected.bullets, ...(selected.tech ? { tech: selected.tech } : {}) };
+      const name = String(project.name || '').replace(/\bScrapper\b/g, 'Scraper');
+      return { ...project, name, bullets: selected.bullets, ...(selected.tech ? { tech: selected.tech } : {}) };
     }),
     skills: safe.skills,
     education: educationFor(master, safe.format),
