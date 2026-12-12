@@ -450,7 +450,11 @@ const WEAVE_CATEGORY = {
   r: 'Statistical computing',
   javascript: 'Web languages',
   typescript: 'Web languages',
-  'node.js': 'Web languages',
+  // Node.js runs on the server: APIs and services, never a "front end".
+  'node.js': 'API frameworks',
+  // A tool-access protocol for agents: no existing bullet (sentiment, forecasting)
+  // involves it, and it has no template here, so it stays in Skills.
+  mcp: 'Agent protocols',
   html: 'Web languages',
   css: 'Web languages',
   react: 'Web languages',
@@ -535,6 +539,14 @@ export function isWeavable(keyword) {
     && !UBIQUITOUS_TOOLS.test(keyword.name) && !isMethodTerm(keyword);
 }
 
+// These do the same job: one service is not "FastAPI endpoints … using Flask".
+const SERVER_FRAMEWORK_RE = /(?<![a-z0-9])(?:fastapi|flask|django|spring boot|express(?:\.js)?|node\.js|asp\.net|\.net)(?![a-z0-9])/i;
+
+/** Would `name` put a second server framework into this bullet? */
+function rivals(name, plain) {
+  return SERVER_FRAMEWORK_RE.test(name) && SERVER_FRAMEWORK_RE.test(plain);
+}
+
 /** The job's tools grouped by the kind of work they fit, most important first. */
 function toolGroups(keywords, perBullet) {
   const groups = new Map();
@@ -545,6 +557,7 @@ function toolGroups(keywords, perBullet) {
     if (!WEAVE_FIT[category]) continue;
     if (!groups.has(category)) groups.set(category, []);
     const list = groups.get(category);
+    if (list.some((other) => rivals(keyword.name, other.name))) continue;
     if (list.length < perBullet) list.push(keyword);
   }
   return groups;
@@ -668,7 +681,7 @@ export function isMethodTerm(keyword = {}) {
 
 function kindsFit(group, bullet) {
   const plain = bullet.replace(/\*\*/g, '');
-  return group.every((keyword) => fitsWork(weaveCategory(keyword), plain));
+  return group.every((keyword) => fitsWork(weaveCategory(keyword), plain) && !rivals(keyword.name, plain));
 }
 
 const DASHBOARD_LEAD_RE = /^[^,.;]{0,70}\bdashboards?\b/i;
@@ -757,6 +770,7 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
     out.forEach((bullet, index) => {
       const plain = bullet.replace(/\*\*/g, '');
       if ((woven.includes(index) && !retried) || !kinds.every((kind) => fitsWork(kind, plain))) return;
+      if (names.some((name) => rivals(name, plain))) return;
       if (plainLength(weave(bullet)) > MAX_WOVEN_LENGTH) return;
       // Only a bullet whose subject is this kind of work, or that already
       // lists its tools, takes the skill. Tacked onto the end of another
@@ -836,6 +850,7 @@ export function weaveProjects(projects = [], keywords = [], { perBullet = 2, lim
         const plain = bullet.replace(/\*\*/g, '');
         if (!fitsWork(category, plain)) return;
         const fresh = group.filter((keyword) => {
+          if (rivals(keyword.name, `${plain} ${project.tech || ''}`)) return false;
           const term = TERMS.find((t) => t.name === keyword.name);
           return !term || countTerm(`${plain} ${project.tech || ''}`, term) === 0;
         });
@@ -845,11 +860,12 @@ export function weaveProjects(projects = [], keywords = [], { perBullet = 2, lim
         const next = weaveInto(bullet, names, { fit, category });
         if (plainLength(next) > MAX_WOVEN_LENGTH) return;
         const tacked = /(?:, using| with) \*\*[^.;]*\.$/.test(next) && next.startsWith(bullet.replace(/[.\s]+$/, ''));
-        // "…; deployed on Cloud Run with Telegram alerts, using LangChain"
-        // ties the tool to the wrong clause.
-        // A dashboard tool or a cloud at the end ("automated operations, using
-        // Looker") explains nothing either.
-        if (tacked && (plain.includes(';') || ['BI & Visualization', 'Cloud', 'Statistical computing', 'Frameworks & Libraries'].includes(category))) return;
+        // A tool hung on the end ("paper-trading decisions, using Databricks")
+        // reads as stuffing: the bullet's work never involved it. Only a tool
+        // list, or a bullet ending on that kind of work ("… frontend with
+        // React"), takes one; Skills carries the rest.
+        if (tacked && (/, using \*\*[^.;]*\.$/.test(next) || plain.includes(';')
+          || ['BI & Visualization', 'Cloud', 'Statistical computing', 'Frameworks & Libraries'].includes(category))) return;
         if (category === 'BI & Visualization' && !BI_NAME_RE.test(bullet) && !DASHBOARD_LEAD_RE.test(plain)) return;
         // Earlier projects and bullets are read first; a tool list or a
         // fitting subject reads better than a tool added at the end.

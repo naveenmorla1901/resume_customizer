@@ -661,7 +661,7 @@ export function buildLocalPlan(master, jd, report = null) {
   const projects = pickProjects(master, analysis);
   const skills = pickSkills(master, analysis);
   const notes = [
-    'Local tailoring keeps all wording factual. It selects, reorders, and trims existing content.',
+    'Local tailoring selects, reorders, and trims your resume. Anything added for this job is named in these notes.',
   ];
   const selectedNames = projects
     .map((selected) => (master.projects || []).find((project) => project.id === selected.id)?.name)
@@ -671,7 +671,7 @@ export function buildLocalPlan(master, jd, report = null) {
   }
   if (aligned.changes.length) {
     notes.push(
-      `Aligned roles with ${unique(aligned.changes.flatMap((change) => change.labels)).join(', ')} wording where the same facts already existed. No new tools or metrics were added.`,
+      `Aligned roles with ${unique(aligned.changes.flatMap((change) => change.labels)).join(', ')} wording where the same facts already existed.`,
     );
   }
   if ((analysis.matched || []).some((keyword) => keyword.name === 'Experimentation')) {
@@ -861,8 +861,14 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
     ...weave.woven.slice().sort((a, b) => a - b).map((index) => weave.bullets[index]),
     ...weave.bullets.filter((_, index) => !weave.woven.includes(index)),
   ];
-  entry.bullets = [...emphasizeBullets(added, keywords), ...wovenFirst];
-  entry.jdLead = added.length + weave.woven.length;
+  // The generic tool bullet has no result, so a real bullet is read first.
+  entry.bullets = [
+    ...emphasizeBullets(lead, keywords),
+    ...wovenFirst.slice(0, 1),
+    ...emphasizeBullets(skills.bullets, keywords),
+    ...wovenFirst.slice(1),
+  ];
+  entry.jdLead = added.length + Math.max(weave.woven.length, skills.bullets.length ? 1 : 0);
   const notes = [...(plan.notes || [])];
   if (lead.length) {
     notes.push(`Led the latest role with ${lead.length} bullet${lead.length === 1 ? '' : 's'} ${aiLead.length ? 'DeepSeek wrote' : 'written'} from the job description's responsibilities and requirements, using its keywords in new wording. Review them and be ready to discuss them in an interview.`);

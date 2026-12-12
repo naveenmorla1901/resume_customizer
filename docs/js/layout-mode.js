@@ -210,7 +210,9 @@ function impactSentences(master = {}) {
     }
   }
   const out = [];
-  const say = (items) => out.push(`Proven impact includes ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}` : items.join(' and ')}.`);
+  // "improving … by 30% and increasing … by 30%" reads like a copy error.
+  const figure = (clause) => /\d[\d,.]*\s*(?:%|X\b)?/.exec(clause)?.[0];
+  const say = (items) => new Set(items.map(figure)).size === items.length && out.push(`Proven impact includes ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}` : items.join(' and ')}.`);
   clauses.forEach((a, i) => {
     say([a]);
     clauses.slice(i + 1).forEach((b, j) => {

@@ -504,6 +504,9 @@ This is the only section that may name a job tool the master resume does not hav
 - One programming language per bullet, tied to a task that language is really used for. Never list languages.
 - Attach each tool only to work it is used for: BI tools (Looker, Tableau, Power BI) to dashboards and reports; warehouses (Redshift, Snowflake, BigQuery, Databricks) to SQL, ETL and reporting data; databases to queries, schemas and storage; Spark, Kafka, Airflow to data pipelines; ML libraries to models; web frameworks to internal tools. Never write that a forecasting model was built with C# or C++.
 - Never claim a cloud the latest role does not use.
+- Node.js is server-side: use it for APIs and services, never for a front end. React, Angular, Vue and TypeScript are for front ends.
+- Never put two tools that do the same job in one bullet (FastAPI and Flask, Tableau and Looker as two builds).
+- Every bullet says what was built and who or what used it.
 - Keep the work possible for that employer. Manufacturing, equipment, predictive maintenance, sensor, robotics, hardware or GPU cluster work belongs to the role that did manufacturing, never to a law firm or office role.
 - Past tense, strong action verb, no first person, ${onePage ? '110-200' : '120-230'} characters. Bold 1-3 key job terms.
 BAD: "Wrote backend services and automation scripts in C++, Java, and Go alongside Python." (language list, no task)
@@ -536,6 +539,7 @@ Length: ${onePage ? '3 sentences, 330-375 characters (3 full lines)' : '3-4 sent
 - The title, the top 3 required skills and the strongest metric must fall in the first two lines.
 - Name 2-3 focus areas from focus_areas.supported_by_resume. Never claim one from not_supported_by_resume. For a domain pivot, use transferable evidence (forecasting, reliability, real-time monitoring, dashboards) and claim no domain the master lacks.
 - At most 5 tools in one sentence and 9 in the whole summary. Use only tools from the master resume, and only those a bullet or project also shows.
+- Each figure appears once. Never cite two results with the same percentage ("by 30% ... by 30%"): pick one and use a different kind of result for the other.
 - Do not mention degrees, enrollment or graduation dates: the app adds that sentence itself.
 - Bold 3-5 required skills that the master resume has. Do not bold the title or whole clauses.
 BAD: "Deep expertise in Python, PyTorch, TensorFlow, MLOps, and with hands-on RAG pipelines, SQL, statistics." (pile of keywords, broken grammar)
@@ -546,6 +550,9 @@ GOOD: "Data Scientist with ${years} years of experience building production ML a
 - ${latestRule}
 - Put the bullet that best answers the job first.
 - Keep each bullet about the work it already describes. Do not push an extra tool into a sentence where it does not belong.
+- One server framework per bullet: never add Flask, Django, Spring Boot, .NET, Express or Node.js to work already built with FastAPI, or the reverse.
+- The first bullet states a concrete result or scope. A generic line with no outcome, data or user never goes first.
+BAD: "Built **FastAPI** endpoints using Azure Functions, Python, and **Flask**." (two frameworks doing one job)
 BAD: "Validated models with ANOVA, VIF, and **Looker**." (Looker is not a statistical test)
 BAD: "Stored results in SQLite and Amazon Redshift inside a Docker container on AWS." (tools that never met in that work)${jdBulletsSection}
 
@@ -559,6 +566,7 @@ ${onePage
 - Choose ${projectCount} projects, most relevant first, using only ids that exist in master_resume.projects. Never invent a project.
 - Use "keep" with the ${onePage ? '2' : '2-3'} most relevant bullets of each.
 - Choose by the kind of work, not by shared words: imaging or segmentation jobs need the computer vision project; statistics or causal inference jobs need the regression project; LLM or agent jobs need the RAG and agent projects.
+- Never append a job tool to a project bullet or name one in a note about a project ("using Databricks", "using .NET"): project bullets are kept exactly as written.
 
 === SECTION: SKILLS ===
 - ${onePage ? '4-5' : '6-8'} groups, the group with the most required job skills first, and the job's skills first inside each group.
@@ -639,7 +647,7 @@ export async function requestAiPlan({ master, jd, report, settings, signal, form
       ...plan,
       experience: evidence.experience,
       notes: [
-        `Aligned ${unique(evidence.changes.flatMap((change) => change.labels)).join(', ')} wording where the same facts already existed. No new tools or metrics were added.`,
+        `Aligned ${unique(evidence.changes.flatMap((change) => change.labels)).join(', ')} wording where the same facts already existed.`,
         ...(plan.notes || []),
       ],
     };
