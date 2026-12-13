@@ -1014,7 +1014,7 @@ function createResumeMcpServer(env, baseUrl) {
       'The resume is built from Naveen Morla\'s stored master resume and keeps the existing layout, fonts, and clickable project links.',
       'Pass filename only when the user asks for a specific one; keep it short (for example "Naveen_Morla_ML_Engineer"), without levels, req IDs, team names, or dates. Long names are shortened automatically and the .pdf extension is added.',
       'DeepSeek tailoring is on by default; pass ai=false only when the user asks for fast, deterministic local tailoring.',
-      'Pass instructions for anything the user wants done differently for this job (for example "lead with the RAG project", "mention Snowflake in the latest role", "start THK in August 2023", "rename LexisNexis to Acme Corp", or "use 8+ years in the summary"). DeepSeek follows them. Local tailoring (ai=false) still applies explicit years, company, and date changes; wording and emphasis need DeepSeek.',
+      'Pass instructions for anything the user wants done differently for this job (for example "lead with the RAG project", "mention Snowflake in the latest role", "start THK in August 2023", "rename LexisNexis to Acme Corp", "change the recent company to any bank", "add a few months so the roles total 7+ years", or "use 8+ years in the summary"). DeepSeek follows them. Local tailoring (ai=false) still applies explicit years, company, and date changes; wording and emphasis need DeepSeek.',
     ].join(' '),
     inputSchema: z.object({
       jobDescription: z.string().max(MAX_JD_CHARS).optional().describe('The complete job description text, not just the job title. Provide this or jobUrl.'),
@@ -1024,7 +1024,7 @@ function createResumeMcpServer(env, baseUrl) {
       ai: z.boolean().optional().describe('true or omitted = DeepSeek tailoring (default); false = deterministic local tailoring.'),
       pages: z.enum(['auto', '1', '2']).optional().describe('Resume length. "auto" (default) decides from the job: under 5 years or a grad/intern role = 1 page, otherwise 2. Use "1" or "2" only when the user asks.'),
       filename: z.string().max(140).optional().describe('Short output filename, for example "Naveen_Morla_ML_Engineer". Levels, req IDs, team names, and dates are removed and the name is capped at about 40 characters.'),
-      instructions: z.string().max(MAX_INSTRUCTIONS_CHARS).optional().describe('Optional custom instructions for this resume, in plain words: what to emphasize, add, move or leave out, plus any explicit change to the summary years claim, an employer name, or a role start/end date. Wording requests need DeepSeek; explicit years, company, and date changes also apply with ai=false.'),
+      instructions: z.string().max(MAX_INSTRUCTIONS_CHARS).optional().describe('Optional custom instructions for this resume, in plain words: what to emphasize, add, move or leave out, plus any explicit change to the summary years claim, an employer name, or a role start/end date. A sector-only employer ("any bank") gets a plain placeholder name. Asking to add months to reach N+ years stretches the oldest role so the listed dates add up. Wording requests need DeepSeek; explicit years, company, and date changes also apply with ai=false.'),
     }),
   }, async ({ jobDescription, jobUrl, jobTitle, company, ai, filename, pages, instructions }) => {
     const safeCompany = String(company || '').trim().slice(0, 80);

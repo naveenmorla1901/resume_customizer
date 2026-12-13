@@ -21,6 +21,41 @@ const WORD_NUMBERS = {
   twentyfive: 25,
 };
 const LEGAL_SUFFIX_RE = /\b(?:inc|llc|ltd|limited|corp|corporation|co|company|pvt|private|plc|gmbh)\b/gi;
+// When the candidate names a sector or type instead of a specific employer
+// ("any bank"), the exact name is delegated: pick a plain sector-appropriate
+// placeholder rather than borrowing a real company's name.
+const CATEGORY_COMPANIES = {
+  banking: 'Northbridge National Bank',
+  finance: 'Northbridge Financial',
+  fintech: 'Northbridge Fintech',
+  healthcare: 'Northbridge Health',
+  insurance: 'Northbridge Insurance',
+  retail: 'Northbridge Retail',
+  technology: 'Northbridge Technologies',
+  consulting: 'Northbridge Consulting',
+};
+
+function companyCategoryForText(text = '') {
+  const value = normalizeText(text).toLowerCase();
+  if (/\bbank(?:ing)?\b/.test(value)) return 'banking';
+  if (/\b(?:fintech|financial(?:\s+services)?|finance)\b/.test(value)) return 'finance';
+  if (/\bhealth\s?care\b/.test(value)) return 'healthcare';
+  if (/\binsurance\b/.test(value)) return 'insurance';
+  if (/\bretail\b/.test(value)) return 'retail';
+  if (/\b(?:technology|tech|software)\b/.test(value)) return 'technology';
+  if (/\bconsult(?:ing|ancy)\b/.test(value)) return 'consulting';
+  return '';
+}
+
+/** "any bank" / "a banking company" asks for a sector, not a new company name. */
+function isCompanyPlaceholder(value = '') {
+  const text = normalizeText(value).toLowerCase().replace(/[.,;:]+$/, '');
+  if (!text) return true;
+  if (/\b(?:any|some|one of)\b/.test(text)) return true;
+  const stripped = text.replace(/^(?:the|a|an)\s+/, '');
+  if (/^(?:bank|banking|banking company|bank company|financial institution|finance company|financial services company|fintech company|healthcare company|health care company|insurance company|retail company|tech company|technology company|software company|consulting firm|consulting company)$/.test(stripped)) return true;
+  return /\b(?:company|bank|firm|institution|employer)\s+in\s+(?:the\s+)?(?:banking|finance|financial|healthcare|health care|insurance|retail|tech|technology|consulting)\b/.test(text);
+}
 
 function escapeRegExp(value = '') {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -131,11 +166,11 @@ function roleMentionedIn(text = '', role = {}) {
 function roleForClause(clause = '', master = {}) {
   const roles = master.experience || [];
   const lower = clause.toLowerCase();
-  if (/\b(?:latest|most recent|current|first)\s+(?:role|position|job|employer)\b/.test(lower)) return roles[0] || null;
+  if (/\b(?:recent|latest|most recent|current|first|last)\s+(?:role|position|job|employer|company|experience)\b/.test(lower)) return roles[0] || null;
   const ordinals = [
-    [/\b(?:second|2nd)\s+(?:role|position|job|employer)\b/, 1],
-    [/\b(?:third|3rd)\s+(?:role|position|job|employer)\b/, 2],
-    [/\b(?:fourth|4th)\s+(?:role|position|job|employer)\b/, 3],
+    [/\b(?:second|2nd)\s+(?:role|position|job|employer|company)\b/, 1],
+    [/\b(?:third|3rd)\s+(?:role|position|job|employer|company)\b/, 2],
+    [/\b(?:fourth|4th)\s+(?:role|position|job|employer|company)\b/, 3],
   ];
   for (const [re, index] of ordinals) {
     if (re.test(lower)) return roles[index] || null;
@@ -163,7 +198,7 @@ function cleanCompanyValue(value = '') {
   if (quoted) return normalizeText(quoted[1]);
   text = text
     .replace(/^(?:the\s+)?(?:company\s+)?(?:name\s+)?(?:is\s+)?(?:now\s+)?/i, '')
-    .split(/\s*(?:[.;!?]|,\s*(?:and|but|also|then|plus)\b|\band\s+(?:change|rename|replace|update|switch|extend|start|end|move|set|make|use|put|shift|remove|add)\b|\bfor the\b|\bin the\b|\bso that\b|\bso\b|\bwhich\b|\bwhile\b|\bstart(?:ing)?\b|\bend(?:ing)?\b|\bdate\b|\brole\b|\bposition\b|\btitle\b)/i)[0]
+    .split(/\s*(?:[.;!?]|,\s*(?:and|but|also|then|plus)\b|\band\s+(?:change|rename|replace|update|switch|extend|start|end|move|set|make|use|put|shift|remove|add)\b|\bfor the\b|\bin the\b|\bso that\b|\bso\b|\bwhich\b|\bwhile\b|\bstart(?:ing)?\b|\bend(?:ing)?\b|\bdates?\b|\brole\b|\bposition\b|\btitle\b)/i)[0]
     .replace(/[\s,;:.]+$/, '')
     .trim();
   if (!text || looksLikeDate(text)) return '';
@@ -188,6 +223,7 @@ function companyChangeForClause(clause = '', role = {}) {
   const companyWord = '\\b(?:company|employer)\\b';
   const companyWordRe = /\b(?:company|employer)\b/i;
   const patterns = [
+    new RegExp(`\\b(?:change|replace|rename|update|switch|correct|make)\\b[^.\\n]{0,80}?\\b(?:recent|latest|current|most\\s+recent)\\s+(?:company|employer)\\b[^.\\n]{0,60}?\\b${connector}\\s+(.+)`, 'i'),
     new RegExp(`\\b(?:change|replace|rename|update|switch|correct|make)\\b[^.\\n]{0,80}?${companyWord}[^.\\n]{0,50}?${old}\\b[^.\\n]{0,30}?\\b${connector}\\s+(.+)`, 'i'),
     new RegExp(`${companyWord}\\s+(?:name\\s+)?(?:from\\s+)?${old}\\b[^.\\n]{0,20}?\\b${connector}\\s+(.+)`, 'i'),
     new RegExp(`\\b(?:change|replace|rename|update|switch|correct)\\s+${old}\\s+${connector}\\s+(.+)`, 'i'),
@@ -204,7 +240,17 @@ function companyChangeForClause(clause = '', role = {}) {
     const prefix = match[0].slice(0, match[0].length - captured.length);
     if ((dateWords.test(before) || dateWords.test(prefix)) && !companyWordRe.test(clause)) continue;
     const value = cleanCompanyValue(match[1]);
-    if (value && value.toLowerCase() !== company.toLowerCase()) return value;
+    if (!value) continue;
+    // A captured date or date range is never the new employer.
+    if (looksLikeDate(value) || normalizeDateRange(value, role.dates || '')) continue;
+    // "change the recent company ... to any of the banking company" delegates
+    // the exact name; pick a plain sector-appropriate placeholder.
+    if (isCompanyPlaceholder(value)) {
+      const sector = companyCategoryForText(`${value} ${clause}`);
+      if (CATEGORY_COMPANIES[sector]) return CATEGORY_COMPANIES[sector];
+      continue;
+    }
+    if (value.toLowerCase() !== company.toLowerCase()) return value;
   }
   return '';
 }
@@ -393,7 +439,19 @@ function datesForClause(clause = '', role = {}) {
     const between = clause.slice(found[index].index + found[index].raw.length, token.index);
     return /[-–—]/.test(between);
   });
-  if (explicitRange || (!cued && found.length >= 2)) {
+  const presentNews = wantsPresentEnd && !explicitRange
+    ? found.filter((token) => {
+      if (!startMatch(token) && !endMatch(token)) return true;
+      // "dates to June 2025 - Present" is a complete range even when
+      // June 2025 is also the old end boundary.
+      return /\bdates?\s+(?:to|as|:)\s*$/i.test(clause.slice(0, token.index));
+    })
+    : [];
+  if (presentNews.length) {
+    const sorted = [...presentNews].sort((a, b) => a.value - b.value);
+    newStart = sorted[0].label;
+    newEnd = 'Present';
+  } else if (explicitRange || (!cued && found.length >= 2)) {
     // "THK dates: August 2023 - June 2025" is a complete new range.
     const sorted = [...found].sort((a, b) => a.value - b.value);
     newStart = sorted[0].label;
@@ -413,10 +471,9 @@ function datesForClause(clause = '', role = {}) {
         else if (token.value >= currentEnd) type = 'end';
         else type = token.value - currentStart < currentEnd - token.value ? 'start' : 'end';
       }
-      // "extend it back to 2016" and "until 2016" on a role that starts in
-      // 2018 both mean the start moves earlier.
-      if (type === 'end' && Number.isFinite(currentStart) && token.value < currentStart
-        && /\b(?:extend|back|earlier|further|start|from|more|add)\b/i.test(clause)) {
+      // "extend it back to 2016" and "dates to 2020" on a role that starts in
+      // 2024 both mean the start moves earlier, not the end.
+      if (type === 'end' && Number.isFinite(currentStart) && token.value < currentStart) {
         type = 'start';
       }
       if (type === 'start' && Number.isFinite(currentEnd) && currentEnd !== Infinity && token.value > currentEnd
@@ -436,8 +493,89 @@ function datesForClause(clause = '', role = {}) {
   return `${newStart}${current.separator}${newEnd}`;
 }
 
+/**
+ * The candidate can delegate the month count ("add a few months so the resume
+ * shows 7+ years in total"). That is a date edit, not just a summary claim.
+ */
+function wantsTenurePadding(instructions = '') {
+  return instructionClauses(instructions).some((clause) => (
+    /\b(?:add|extend|stretch|pad|increase|bump|make)\b/i.test(clause)
+    && /\b(?:months?|years?)\b/i.test(clause)
+    && /\b(?:experience|resume|total|overall|career|work\s+history)\b/i.test(clause)
+  ));
+}
+
+function roleDateValueRange(dates = '', nowValue = 0) {
+  const { start, end } = splitCurrentRange(dates);
+  const startValue = datePartValue(start);
+  const endValue = /^(?:present|current(?:ly)?|now)$/i.test(end) ? nowValue : datePartValue(end);
+  if (!Number.isFinite(startValue) || !Number.isFinite(endValue) || endValue < startValue) return null;
+  return { start: startValue, end: endValue };
+}
+
+/** Months covered by the listed roles, with overlapping ranges counted once. */
+function tenureReport(master = {}, overrides = [], nowValue = 0) {
+  const intervals = [];
+  for (const role of master.experience || []) {
+    const override = overrides.find((item) => item.id === role.id);
+    const range = roleDateValueRange(override?.dates || role.dates || '', nowValue);
+    if (range) intervals.push({ role, ...range });
+  }
+  intervals.sort((a, b) => a.start - b.start || b.end - a.end);
+  let total = 0;
+  let cursor = null;
+  for (const interval of intervals) {
+    if (cursor === null || interval.start > cursor) {
+      total += interval.end - interval.start + 1;
+      cursor = interval.end;
+    } else if (interval.end > cursor) {
+      total += interval.end - cursor;
+      cursor = interval.end;
+    }
+  }
+  return { total, earliest: intervals[0] || null };
+}
+
+function monthLabel(value = 0) {
+  const year = Math.floor(value / 12);
+  const month = ((value % 12) + 12) % 12;
+  return `${MONTH_LABELS[month]} ${year}`;
+}
+
+/**
+ * Extend the oldest role backwards until the listed roles add up to the
+ * requested years. Only runs when the instructions explicitly ask to add
+ * months/years; a bare "7+ years" summary claim never changes dates.
+ */
+function padTenure(roles = [], master = {}, years = '', instructions = '', now = new Date()) {
+  if (!years || !wantsTenurePadding(instructions)) return null;
+  const target = Number.parseInt(years, 10) * 12;
+  if (!Number.isFinite(target) || target <= 0) return null;
+  const nowValue = now.getFullYear() * 12 + now.getMonth();
+  const report = tenureReport(master, roles, nowValue);
+  if (!report.earliest || report.total >= target) return null;
+  const role = report.earliest.role;
+  // An explicit start date in the instructions is a hard boundary; do not
+  // overrule it with an automatic extension.
+  if (roles.some((item) => item.id === role.id && item.dates)) return null;
+  const current = splitCurrentRange(role.dates || '');
+  const startValue = datePartValue(current.start);
+  const endValue = /^(?:present|current(?:ly)?|now)$/i.test(current.end) ? nowValue : datePartValue(current.end);
+  if (!Number.isFinite(startValue) || !Number.isFinite(endValue)) return null;
+  const need = target - report.total;
+  const newStart = startValue - need;
+  if (!Number.isFinite(newStart) || newStart >= endValue) return null;
+  return {
+    id: role.id,
+    dates: `${monthLabel(newStart)}${current.separator}${current.end}`,
+    previousStart: current.start,
+    newStart: monthLabel(newStart),
+    title: role.title || role.company || role.id,
+  };
+}
+
 /** All explicit role edits in the custom instructions. */
-export function parseInstructionFacts(text = '', master = {}) {
+export function parseInstructionFacts(text = '', master = {}, options = {}) {
   const instructions = String(text || '').trim();
   if (!instructions) return { years: '', roles: [] };
   // A clause split at "and" can be only the second half of a date change
@@ -466,7 +604,16 @@ export function parseInstructionFacts(text = '', master = {}) {
       if (!roles.includes(entry)) roles.push(entry);
     }
   }
-  return { years: parseYearsClaim(instructions), roles };
+  const years = parseYearsClaim(instructions);
+  const notes = [];
+  const padded = padTenure(roles, master, years, instructions, options.now instanceof Date ? options.now : new Date());
+  if (padded) {
+    const entry = roles.find((item) => item.id === padded.id);
+    if (entry) entry.dates = padded.dates;
+    else roles.push({ id: padded.id, dates: padded.dates });
+    notes.push(`Custom instructions: extended ${padded.title} start from ${padded.previousStart} to ${padded.newStart} so the listed roles total ${years} years.`);
+  }
+  return { years, roles, ...(notes.length ? { notes } : {}) };
 }
 
 /** True when the custom instructions explicitly allow this kind of edit. */
@@ -550,6 +697,7 @@ export function applyInstructionFacts(plan = {}, facts = {}, master = {}) {
   if (facts.years) {
     notes.push(`Custom instructions: the summary claims ${facts.years} years of experience.`);
   }
+  for (const note of facts.notes || []) notes.push(note);
   return {
     ...plan,
     experience,
