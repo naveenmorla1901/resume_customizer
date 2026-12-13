@@ -211,6 +211,10 @@ export async function testConnection(settings) {
   return { ok: parsed.ok !== false, latency };
 }
 
+function numbersIn(text = '') {
+  return (String(text).match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, ''));
+}
+
 function masterNumbers(master) {
   const text = resumeToText(master);
   return new Set((text.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
@@ -220,11 +224,13 @@ function masterNumbers(master) {
  * Drop only the sentences that make an unsupported claim. The whole summary
  * falls back to the local one when its opening is wrong or too little is left.
  */
-function validateSummary(summary, master, report) {
+function validateSummary(summary, master, report, extra = '') {
   const value = shrinkSummary(normalizeText(summary || ''), 720);
   if (!value) return buildLocalSummary(master, report);
-  const masterText = resumeToText(master);
-  const allowedNumbers = masterNumbers(master);
+  // Tools and figures the candidate named in their instructions count as
+  // theirs: those are requirements, not inventions.
+  const masterText = `${resumeToText(master)} ${extra}`;
+  const allowedNumbers = new Set([...masterNumbers(master), ...numbersIn(extra)]);
   const supported = (sentence) => {
     const numbers = sentence.replace(/\b\d{1,2}\s*\+?\s*(?:years?|yrs?)\b/gi, '').match(/\d[\d,.]*%?/g) || [];
     if (numbers.some((number) => !allowedNumbers.has(number.replace(/[,.]+$/, '')))) return false;
@@ -238,28 +244,28 @@ function validateSummary(summary, master, report) {
   return kept.join(' ');
 }
 
-function validateLatestBullets(candidates, role, { exactCount = true, maxLength = 620 } = {}) {
+function validateLatestBullets(candidates, role, { exactCount = true, maxLength = 620, extra = '', maxCount = null, lenient = '' } = {}) {
   const originals = role.bullets || [];
   if (!Array.isArray(candidates) || !candidates.length) return null;
-  if (exactCount ? candidates.length !== originals.length : candidates.length > originals.length) return null;
-  const roleText = [role.title, role.company, ...originals].join(' ');
+  const limit = maxCount ?? originals.length;
+  if (exactCount ? candidates.length !== originals.length : candidates.length > limit) return null;
+  // With custom instructions, lenient is the whole master resume plus the
+  // instructions: a rewrite may then use anything the candidate has or
+  // named, and one bad bullet is dropped instead of the whole rewrite.
+  const roleText = [role.title, role.company, ...originals, extra, lenient].join(' ');
   const roleNumbers = new Set((roleText.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
   const out = [];
   for (const candidate of candidates) {
     const value = normalizeText(String(candidate || ''));
-    if (value.length < 40 || value.length > maxLength) return null;
     const numbers = value.match(/\d[\d,.]*%?/g) || [];
-    for (const number of numbers) {
-      const clean = number.replace(/[,.]+$/, '');
-      if (!roleNumbers.has(clean)) return null;
-    }
-    for (const term of TAXONOMY) {
+    const ok = value.length >= 40 && value.length <= maxLength
+      && numbers.every((number) => roleNumbers.has(number.replace(/[,.]+$/, '')))
       // A latest-role bullet may only mention a tool that already appears in
       // that same role. This prevents moving AWS, SQL, TypeScript, etc. into
       // an employer where the source resume does not support them.
-      if (countTerm(value, term) > 0 && countTerm(roleText, term) === 0) return null;
-    }
-    out.push(value);
+      && !TAXONOMY.some((term) => countTerm(value, term) > 0 && countTerm(roleText, term) === 0);
+    if (ok) out.push(value);
+    else if (!lenient) return null;
   }
   return out.length ? out : null;
 }
@@ -279,9 +285,9 @@ function latestRoleEvidence(role, master) {
   return [role.title, role.company, ...(role.bullets || []), ...skills].join(' ');
 }
 
-function validateJdBullets(candidates, role, companies = [], evidence = '', roleEvidence = '') {
+function validateJdBullets(candidates, role, companies = [], evidence = '', roleEvidence = '', extra = '') {
   if (!Array.isArray(candidates)) return [];
-  const roleText = [role.title, role.company, ...(role.bullets || [])].join(' ');
+  const roleText = [role.title, role.company, ...(role.bullets || []), extra].join(' ');
   const roleNumbers = new Set((roleText.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
   const out = [];
   for (const candidate of candidates.slice(0, 3)) {
@@ -298,6 +304,10 @@ function validateJdBullets(candidates, role, companies = [], evidence = '', role
     out.push(/[.!]$/.test(value) ? value : `${value}.`);
   }
   return out;
+}
+
+function originals(role) {
+  return (role.bullets || []).length;
 }
 
 function filterKeep(keep, max) {
@@ -324,24 +334,39 @@ function validatePlan(raw, master, report, opts = {}) {
 
   let rewroteLatest = false;
   let condensed = 0;
+  let instructed = 0;
   const onePage = opts.format?.pages === 1;
+  // The candidate's own instructions: what they name may be added anywhere
+  // they ask, and older roles and projects may then be rewritten.
+  const extra = String(opts.instructions || '');
+  const hasInstructions = Boolean(extra.trim());
   let experience = Array.isArray(raw.experience) ? raw.experience : [];
   experience = roles.map((role, index) => {
     const entry = experience.find((r) => r.id === role.id) || {};
     if (index === 0 && opts.allowRewrite && Array.isArray(entry.bullets) && entry.bullets.length) {
       // One page: the latest role returns fewer, shorter bullets.
-      const rewritten = validateLatestBullets(entry.bullets, role, onePage ? { exactCount: false, maxLength: 260 } : {});
+      const rewritten = validateLatestBullets(entry.bullets, role, onePage
+        ? { exactCount: false, maxLength: 260, extra, ...(hasInstructions ? { lenient: masterText, maxCount: originals(role) + 2 } : {}) }
+        : (hasInstructions ? { exactCount: false, maxCount: originals(role) + 2, extra, lenient: masterText } : {}));
       if (rewritten) {
         rewroteLatest = true;
         return { id: role.id, bullets: rewritten };
       }
     }
-    if (index > 0 && onePage && opts.allowRewrite && Array.isArray(entry.bullets) && entry.bullets.length) {
+    if (index > 0 && (onePage || hasInstructions) && opts.allowRewrite && Array.isArray(entry.bullets) && entry.bullets.length) {
       // One page: older roles may be condensed, with the same facts, tools,
-      // and metrics as that role's own bullets.
-      const shorter = validateLatestBullets(entry.bullets, role, { exactCount: false, maxLength: 260 });
+      // and metrics as that role's own bullets. With instructions, an older
+      // role may also be rewritten the way the candidate asked.
+      const shorter = validateLatestBullets(entry.bullets, role, {
+        exactCount: false,
+        maxLength: onePage ? 260 : 620,
+        maxCount: hasInstructions ? originals(role) + 1 : null,
+        extra,
+        ...(hasInstructions ? { lenient: masterText } : {}),
+      });
       if (shorter) {
-        condensed += 1;
+        if (onePage) condensed += 1;
+        else instructed += 1;
         return { id: role.id, bullets: shorter };
       }
     }
@@ -365,6 +390,16 @@ function validatePlan(raw, master, report, opts = {}) {
     .map((entry) => {
       const project = projects.find((p) => p.id === entry.id);
       if (!project) return null;
+      if (hasInstructions && Array.isArray(entry.bullets) && entry.bullets.length) {
+        const written = validateLatestBullets(entry.bullets.slice(0, 4), { title: project.name, company: project.tech || '', bullets: project.bullets || [] }, {
+          exactCount: false, maxLength: 400, maxCount: 4, extra, lenient: masterText,
+        });
+        if (written) {
+          instructed += 1;
+          const tech = typeof entry.tech === 'string' && entry.tech.trim() ? { tech: normalizeText(entry.tech) } : {};
+          return { id: project.id, bullets: written, ...tech };
+        }
+      }
       let keep = filterKeep(entry.keep, (project.bullets || []).length);
       if (!keep.length) keep = (project.bullets || []).map((_, i) => i);
       return { id: project.id, bullets: keep.slice(0, 3).map((i) => project.bullets[i]) };
@@ -387,6 +422,8 @@ function validatePlan(raw, master, report, opts = {}) {
           if (exact) return exact;
           const term = TAXONOMY.find((t) => t.name.toLowerCase() === item.toLowerCase());
           if (term && countTerm(masterText, term) > 0) return term.name;
+          if (term && hasInstructions && countTerm(extra, term) > 0) return term.name;
+          if (hasInstructions && item.length <= 40 && extra.toLowerCase().includes(item.toLowerCase())) return item;
           return '';
         })
         .filter(Boolean));
@@ -399,8 +436,12 @@ function validatePlan(raw, master, report, opts = {}) {
     skills = (master.skills || []).slice(0, 8).map((g) => ({ label: g.label, items: (g.items || []).slice(0, 10) }));
   }
 
-  const summary = validateSummary(raw.summary, master, report);
-  const notes = Array.isArray(raw.notes) ? raw.notes.slice(0, 4).map(String) : [];
+  const summary = validateSummary(raw.summary, master, report, extra);
+  // With instructions, DeepSeek says how it applied each one: keep those.
+  const notes = Array.isArray(raw.notes) ? raw.notes.slice(0, hasInstructions ? 8 : 4).map(String) : [];
+  if (instructed) {
+    notes.push(`Rewrote ${instructed} older role${instructed === 1 ? '' : 's'} or project${instructed === 1 ? '' : 's'} as your custom instructions asked.`);
+  }
   if (rewroteLatest) {
     notes.unshift('DeepSeek reworded the summary and latest role to mirror the job language. Metrics and tools were validated against the original latest-role bullets.');
   }
@@ -415,11 +456,19 @@ function validatePlan(raw, master, report, opts = {}) {
     skills,
     notes,
   }, master);
-  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || [], masterText, latestRoleEvidence(roles[0], master)) : [];
+  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || [], `${masterText} ${extra}`, `${latestRoleEvidence(roles[0], master)} ${extra}`, extra) : [];
   const aiFormat = raw.format && typeof raw.format === 'object'
     ? { pages: Number(raw.format.pages) || null, grad_role: raw.format.grad_role === true, reason: String(raw.format.reason || '').slice(0, 200) }
     : null;
-  return { ...plan, ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}) };
+  // Tools the instructions name: the one-page trim keeps the bullets and
+  // skills that carry them.
+  const pinTerms = hasInstructions
+    ? unique([
+      ...TAXONOMY.filter((term) => countTerm(extra, term) > 0).map((term) => term.name),
+      ...skills.flatMap((group) => group.items).filter((item) => extra.toLowerCase().includes(item.toLowerCase())),
+    ])
+    : [];
+  return { ...plan, ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}), ...(pinTerms.length ? { pinTerms } : {}) };
 }
 
 function buildPrompt(master, jd, report, settings = {}, format = null, instructions = '') {
@@ -448,6 +497,7 @@ function buildPrompt(master, jd, report, settings = {}, format = null, instructi
       default_ids: defaultProjects(master).map((project) => project.id),
       instruction: `Choose ${projectCount} project ids from master_resume.projects, ordered most relevant first. Use the default ids only as a fallback.`,
     },
+    ...(String(instructions || '').trim() ? { candidate_instructions: String(instructions).trim().slice(0, 2000) } : {}),
     master_resume: stripContact(master),
     allow_latest_role_rewrite: allowRewrite,
     proposed_format: format ? {
@@ -521,11 +571,19 @@ GOOD: "Translated leadership questions into **Power BI** reporting requirements 
 
   const userInstructions = String(instructions || '').trim().slice(0, 2000);
   const instructionsSection = userInstructions ? `=== SECTION: CANDIDATE'S INSTRUCTIONS (this job only) ===
-The candidate wrote these instructions for this resume. Follow them in the section they name. Where one conflicts with a section rule above, the instruction wins, except: keep every experience id, keep the JSON shape in OUTPUT, and never change a company, job title, date or degree.
+These are the candidate's own requirements for this resume. Every one of them must be visible in the JSON you return. They override every rule above, including "never invent" and "never add a tool": the candidate vouches for anything they name. Only these stay fixed: every experience id, the JSON shape in OUTPUT, and each company, job title, date and degree.
 """
 ${userInstructions}
 """
-In notes, say in one line how you applied each instruction, or why you could not.
+How to apply them:
+- Summary: rewrite it so the requested wording, tools or focus are in it.
+- Latest role: change, add or reorder bullets under "bullets" (up to two more than the master has).
+- An older role: return its rewritten bullets under "bullets" instead of "keep" (up to one more than the master has).
+- A project: return its rewritten bullets under "bullets" instead of "keep" (at most 4), and an optional "tech" string when the tools line should change.
+- Skills: add any skill the candidate names to the right group.
+- Order, emphasis or removal requests: apply them through the order of ids, bullets and keep indices.
+- Never use a number the candidate did not give and the master does not have.
+In notes, write one line per instruction saying exactly where you applied it, or why you could not.
 
 ` : '';
   const system = `You are a senior technical resume writer. You tailor an existing resume to one job so a recruiter sees the related experience within six seconds. Work section by section and follow each section's own rules.
@@ -636,6 +694,7 @@ export async function requestAiPlan({ master, jd, report, settings, signal, form
     jdBullets: settings.leadWithJdBullets !== false,
     format,
     companies: targetCompanyNames(jd, master, settings.targetCompany || ''),
+    instructions: String(instructions || '').trim().slice(0, 2000),
   });
   const ensured = ensureExperimentationSkill(plan.skills, report);
   if (ensured.added) {

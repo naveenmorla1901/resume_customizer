@@ -1,5 +1,30 @@
 import { renderResume } from './render.js';
 import { defaultProjects, normalizePlan, shrinkSummary } from './tailor.js';
+import { pinMatcher } from './layout-mode.js';
+
+// Bullets that carry what the custom instructions asked for (plan.pinTerms)
+// are trimmed last: the item's last other bullet goes first.
+let pinned = () => false;
+
+function dropLast(list = [], from = 0) {
+  for (let i = list.length - 1; i >= from; i -= 1) {
+    if (!pinned(list[i])) {
+      list.splice(i, 1);
+      return true;
+    }
+  }
+  return list.length > from ? Boolean(list.pop()) : false;
+}
+
+function dropProject(projects = []) {
+  for (let i = projects.length - 1; i >= 0; i -= 1) {
+    if (!(projects[i].bullets || []).some((bullet) => pinned(bullet))) {
+      projects.splice(i, 1);
+      return true;
+    }
+  }
+  return Boolean(projects.pop());
+}
 
 // The browser preview is a few points tighter than Word's layout.
 // Keep enough room that a plan which looks full in Chrome cannot spill onto a
@@ -45,7 +70,7 @@ function reduceExperience(plan, changes) {
   for (let i = roles.length - 1; i >= 1; i -= 1) {
     const min = i === 1 ? 3 : 2;
     if ((roles[i].bullets || []).length > min) {
-      roles[i].bullets.pop();
+      dropLast(roles[i].bullets);
       changes.experienceTrimmed += 1;
       return true;
     }
@@ -57,7 +82,7 @@ function reduceExperience(plan, changes) {
   const hardMin = jdLead ? jdLead + 1 : 2;
   const latestMin = roles[0].bullets.length > floor ? floor : Math.min(roles[0].bullets.length, hardMin);
   if (roles[0].bullets.length > latestMin) {
-    roles[0].bullets.pop();
+    dropLast(roles[0].bullets, jdLead);
     changes.experienceTrimmed += 1;
     return true;
   }
@@ -97,7 +122,7 @@ function reduceProjectBullets(plan, min, changes) {
   for (let i = (plan.projects || []).length - 1; i >= 0; i -= 1) {
     const project = plan.projects[i];
     if ((project.bullets || []).length > min) {
-      project.bullets.pop();
+      dropLast(project.bullets);
       changes.projectBulletsTrimmed += 1;
       return true;
     }
@@ -112,7 +137,7 @@ function reducePageTwo(plan, changes, state) {
     return true;
   }
   if ((plan.projects || []).length > 3) {
-    plan.projects.pop();
+    dropProject(plan.projects);
     changes.projectsDropped += 1;
     return true;
   }
@@ -130,7 +155,7 @@ function reducePageTwo(plan, changes, state) {
     return true;
   }
   if ((plan.projects || []).length > 2) {
-    plan.projects.pop();
+    dropProject(plan.projects);
     changes.projectsDropped += 1;
     return true;
   }
@@ -153,8 +178,8 @@ function reducePageTwo(plan, changes, state) {
  */
 function popBullet(list, min) {
   if ((list?.bullets || []).length > min) {
-    list.bullets.pop();
-    return true;
+    // Never one of the job-led bullets at the top of the latest role.
+    return dropLast(list.bullets, Math.min(list.jdLead || 0, min));
   }
   return false;
 }
@@ -170,7 +195,7 @@ function reduceOnePage(plan, changes, state) {
   const projects = plan.projects || [];
   const step = [
     () => roles[2] && popBullet(roles[2], 2) && (changes.experienceTrimmed += 1),
-    () => projects.length > 2 && projects.pop() && (changes.projectsDropped += 1),
+    () => projects.length > 2 && dropProject(projects) && (changes.projectsDropped += 1),
     () => roles[1] && popBullet(roles[1], 2) && (changes.experienceTrimmed += 1),
     () => state.skillsCap > 7 && trimSkills(plan, 7, 5, changes) && (state.skillsCap = 7),
     () => roles[0] && popBullet(roles[0], Math.max(3, (roles[0].jdLead || 0) + 1)) && (changes.experienceTrimmed += 1),
@@ -187,6 +212,7 @@ function reduceOnePage(plan, changes, state) {
 
 export function fitOnePage(master, inputPlan, stage, opts = {}) {
   const plan = clone(inputPlan);
+  pinned = pinMatcher(plan.pinTerms || []);
   plan.certifications = plan.certifications || [];
   const changes = {
     summaryTrimmed: 0, experienceTrimmed: 0, rolesDropped: 0, projectBulletsTrimmed: 0,
@@ -218,6 +244,7 @@ export function fitOnePage(master, inputPlan, stage, opts = {}) {
 export function fitPlan(master, inputPlan, stage, opts = {}) {
   if (inputPlan?.format?.pages === 1) return fitOnePage(master, inputPlan, stage, opts);
   const plan = clone(inputPlan);
+  pinned = pinMatcher(plan.pinTerms || []);
   plan.certifications = plan.certifications || master.certifications || [];
   const changes = {
     summaryTrimmed: 0,

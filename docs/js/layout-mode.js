@@ -599,8 +599,37 @@ export function tidySkillRows(skills = [], keywords = []) {
  * Apply the chosen format to a tailored plan. Runs after the title, JD
  * bullet, and keyword passes and before the page fitter.
  */
+/**
+ * Custom instructions name tools (plan.pinTerms). A bullet that names one
+ * is moved inside the first cap bullets, in place of the last bullet that
+ * names none, so the one-page trim does not cut what the candidate asked for.
+ */
+export function pinMatcher(pinTerms = []) {
+  const res = pinTerms.map((name) => new RegExp(`(?<![a-z0-9])${String(name).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i'));
+  return (text) => res.some((re) => re.test(String(text).replace(/\*\*/g, '')));
+}
+
+function keepPinned(bullets = [], cap, pinned) {
+  const list = [...bullets];
+  let first = cap;
+  for (let i = cap; i < list.length; i += 1) {
+    if (!pinned(list[i])) continue;
+    let slot = -1;
+    for (let j = Math.min(cap, list.length) - 1; j >= 0; j -= 1) {
+      if (!pinned(list[j])) { slot = j; break; }
+    }
+    if (slot < 0) break;
+    const [moved] = list.splice(i, 1);
+    list.splice(slot, 0, moved);
+    first = Math.min(first, slot);
+  }
+  return { bullets: list, first };
+}
+
 export function applyFormat(inputPlan, master, jd, format, report = null, { company = '' } = {}) {
-  const keywords = (report || analyzeJd(jd)).keywords || [];
+  const pinned = pinMatcher(inputPlan.pinTerms || []);
+  const pinKeywords = (inputPlan.pinTerms || []).map((name) => ({ name, weight: 10, required: true }));
+  const keywords = [...pinKeywords, ...((report || analyzeJd(jd)).keywords || [])];
   // The hiring company's name never goes into your own experience.
   const companies = targetCompanyNames(jd, master, company);
   const guard = removeCompanyMentions(inputPlan, companies);
@@ -656,11 +685,20 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
           const refill = dedupeRoleBullets([...bullets, ...source], bullets.length);
           bullets = refill.bullets.slice(0, refill.kept);
         }
-        return { ...role, bullets: bullets.slice(0, cap), jdLead: Math.min(role.jdLead || 0, cap) };
+        const kept = keepPinned(bullets, cap, pinned);
+        return { ...role, bullets: kept.bullets.slice(0, cap), jdLead: Math.min(role.jdLead || 0, cap, kept.first) };
       });
-    next.projects = (plan.projects || [])
+    // A project the instructions changed stays among the shown ones.
+    const projectList = [...(plan.projects || [])];
+    projectList.forEach((project, index) => {
+      if (index >= ONE_PAGE_PROJECTS && (project.bullets || []).some(pinned)) {
+        projectList.splice(index, 1);
+        projectList.splice(ONE_PAGE_PROJECTS - 1, 0, project);
+      }
+    });
+    next.projects = projectList
       .slice(0, ONE_PAGE_PROJECTS)
-      .map((project) => ({ ...project, bullets: (project.bullets || []).slice(0, ONE_PAGE_PROJECT_BULLETS) }));
+      .map((project) => ({ ...project, bullets: keepPinned(project.bullets || [], ONE_PAGE_PROJECT_BULLETS, pinned).bullets.slice(0, ONE_PAGE_PROJECT_BULLETS) }));
     const kept = next.projects
       .map((selected) => (master.projects || []).find((project) => project.id === selected.id)?.name)
       .filter(Boolean);
