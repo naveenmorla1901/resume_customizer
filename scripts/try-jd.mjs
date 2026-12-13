@@ -20,7 +20,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const load = (name) => import(pathToFileURL(join(root, 'docs/js', name)).href);
 const { buildLocalPlan, mirrorJobTitle, leadLatestRoleWithJd, addJdKeywords, scrubRecruiterNoise } = await load('tailor.js');
 const { decideLayout, applyFormat, ONE_PAGE_JD_LEAD } = await load('layout-mode.js');
-const { buildAtsReport, analyzeJd } = await load('ats.js');
+const { buildAtsReport, analyzeJd, stripRedFlags } = await load('ats.js');
 const { polishPlan } = await load('polish.js');
 
 const [file, title = '', company = ''] = process.argv.slice(2);
@@ -31,7 +31,8 @@ if (!file) {
 const raw = readFileSync(file, 'utf8');
 const text = file.endsWith('.json') ? JSON.parse(raw).text || '' : raw;
 // The Worker puts the caller's job title on the first line the same way.
-const jd = title ? `Job title: ${title}\n\n${text}` : text;
+// The app keeps a posting's Red Flags list away from the keyword steps.
+const jd = stripRedFlags(title ? `Job title: ${title}\n\n${text}` : text);
 const master = JSON.parse(readFileSync(join(root, 'master/naveen-morla.json'), 'utf8'));
 
 const report = buildAtsReport(master, jd);

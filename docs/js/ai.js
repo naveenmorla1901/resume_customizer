@@ -1,5 +1,5 @@
 import { TAXONOMY } from './taxonomy.js';
-import { countTerm, resumeToText } from './ats.js';
+import { countTerm, resumeToText, stripRedFlags } from './ats.js';
 import { emphasizePlan } from './emphasis.js';
 import { DEFAULT_WORKER_ENDPOINT } from './jd-import.js';
 import { mentionsCompany, targetCompanyNames } from './company-guard.js';
@@ -285,7 +285,7 @@ function latestRoleEvidence(role, master) {
   return [role.title, role.company, ...(role.bullets || []), ...skills].join(' ');
 }
 
-function validateJdBullets(candidates, role, companies = [], evidence = '', roleEvidence = '', extra = '') {
+function validateJdBullets(candidates, role, companies = [], evidence = '', roleEvidence = '', extra = '', lenient = false) {
   if (!Array.isArray(candidates)) return [];
   const roleText = [role.title, role.company, ...(role.bullets || []), extra].join(' ');
   const roleNumbers = new Set((roleText.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
@@ -300,10 +300,25 @@ function validateJdBullets(candidates, role, companies = [], evidence = '', role
     if (numbers.some((number) => !roleNumbers.has(number.replace(/[,.]+$/, '')))) continue;
     // Same checks as the rule-based job-led bullets: no copied job-ad voice,
     // no borrowed scale numbers, no other cloud, no off-domain claims.
-    if (!trustworthyJdBullet(value, { evidence, roleEvidence, roleBullets: role.bullets || [] })) continue;
+    // With custom instructions the candidate decides what the role claims
+    // (another cloud, a new domain): only the job-ad voice check stays.
+    if (!trustworthyJdBullet(value, lenient ? {} : { evidence, roleEvidence, roleBullets: role.bullets || [] })) continue;
     out.push(/[.!]$/.test(value) ? value : `${value}.`);
   }
   return out;
+}
+
+/**
+ * Contact links the instructions say to leave off ("don't include my
+ * LinkedIn"). Returned as lower-case names matched against each link's label
+ * and URL.
+ */
+const LINK_NAMES = { linkedin: /linked\s*in/, github: /git\s*hub/, portfolio: /portfolio|personal\s+(?:site|website)/ };
+export function linksToHide(text = '') {
+  const value = String(text || '').toLowerCase();
+  return Object.entries(LINK_NAMES)
+    .filter(([, name]) => new RegExp(`\\b(?:don'?t|dont|do\\s+not|no|remove|without|exclude|omit|hide|drop|skip|leave\\s+out|take\\s+out)\\b[^.\\n]{0,40}?${name.source}`).test(value))
+    .map(([key]) => key);
 }
 
 function originals(role) {
@@ -340,6 +355,7 @@ function validatePlan(raw, master, report, opts = {}) {
   // they ask, and older roles and projects may then be rewritten.
   const extra = String(opts.instructions || '');
   const hasInstructions = Boolean(extra.trim());
+  const jdText = String(opts.jd || '');
   let experience = Array.isArray(raw.experience) ? raw.experience : [];
   experience = roles.map((role, index) => {
     const entry = experience.find((r) => r.id === role.id) || {};
@@ -424,6 +440,10 @@ function validatePlan(raw, master, report, opts = {}) {
           if (term && countTerm(masterText, term) > 0) return term.name;
           if (term && hasInstructions && countTerm(extra, term) > 0) return term.name;
           if (hasInstructions && item.length <= 40 && extra.toLowerCase().includes(item.toLowerCase())) return item;
+          // With instructions, the job's own tools may be listed too (CTGAN,
+          // GANs): the candidate asked for the resume to match the posting.
+          if (term && hasInstructions && countTerm(jdText, term) > 0) return term.name;
+          if (hasInstructions && item.length <= 40 && jdText.toLowerCase().includes(item.toLowerCase())) return item;
           return '';
         })
         .filter(Boolean));
@@ -456,7 +476,7 @@ function validatePlan(raw, master, report, opts = {}) {
     skills,
     notes,
   }, master);
-  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || [], `${masterText} ${extra}`, `${latestRoleEvidence(roles[0], master)} ${extra}`, extra) : [];
+  const jdBullets = opts.jdBullets && roles[0] ? validateJdBullets(raw.jd_bullets, roles[0], opts.companies || [], `${masterText} ${extra}`, `${latestRoleEvidence(roles[0], master)} ${extra}`, extra, hasInstructions) : [];
   const aiFormat = raw.format && typeof raw.format === 'object'
     ? { pages: Number(raw.format.pages) || null, grad_role: raw.format.grad_role === true, reason: String(raw.format.reason || '').slice(0, 200) }
     : null;
@@ -468,7 +488,8 @@ function validatePlan(raw, master, report, opts = {}) {
       ...skills.flatMap((group) => group.items).filter((item) => extra.toLowerCase().includes(item.toLowerCase())),
     ])
     : [];
-  return { ...plan, ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}), ...(pinTerms.length ? { pinTerms } : {}) };
+  const hideLinks = linksToHide(extra);
+  return { ...plan, ...(hideLinks.length ? { hideLinks } : {}), ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}), ...(pinTerms.length ? { pinTerms } : {}) };
 }
 
 function buildPrompt(master, jd, report, settings = {}, format = null, instructions = '') {
@@ -695,6 +716,7 @@ export async function requestAiPlan({ master, jd, report, settings, signal, form
     format,
     companies: targetCompanyNames(jd, master, settings.targetCompany || ''),
     instructions: String(instructions || '').trim().slice(0, 2000),
+    jd: stripRedFlags(jd),
   });
   const ensured = ensureExperimentationSkill(plan.skills, report);
   if (ensured.added) {

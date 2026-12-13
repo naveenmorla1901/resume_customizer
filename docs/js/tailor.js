@@ -1219,6 +1219,19 @@ export function normalizePlan(plan = {}, master = {}) {
     layout: plan.layout && typeof plan.layout === 'object' ? plan.layout : null,
     format: plan.format && typeof plan.format === 'object' ? plan.format : null,
     targetTitle: typeof plan.targetTitle === 'string' ? normalizeText(plan.targetTitle) : '',
+    hideLinks: Array.isArray(plan.hideLinks) ? plan.hideLinks.map(String) : [],
+  };
+}
+
+const HIDDEN_LINK_RE = { linkedin: /linkedin/i, github: /github/i, portfolio: /portfolio/i };
+
+/** The profile without the links the custom instructions said to leave off. */
+function visibleProfile(profile = {}, hide = []) {
+  const rules = hide.map((name) => HIDDEN_LINK_RE[name]).filter(Boolean);
+  if (!rules.length) return profile;
+  return {
+    ...profile,
+    links: (profile.links || []).filter((link) => !rules.some((re) => re.test(`${link.label || ''} ${link.url || ''}`))),
   };
 }
 
@@ -1227,7 +1240,7 @@ export function materializePlan(master, plan) {
   const roles = master.experience || [];
   const projects = master.projects || [];
   return {
-    profile: master.profile,
+    profile: visibleProfile(master.profile, safe.hideLinks),
     summary: safe.summary,
     experience: roles.filter((role) => !(safe.format?.omitRoles || []).includes(role.id)).map((role) => {
       const selected = safe.experience.find((r) => r.id === role.id);

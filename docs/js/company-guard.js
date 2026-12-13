@@ -23,9 +23,16 @@ developer developers analyst analysts architect architects consultant consultant
 administrator researcher researchers coordinator strategist statistician programmer technician operator designer
 designers associate assistant`.split(/\s+/).filter(Boolean));
 
+// Words after which "with" introduces a tool, either case of the first letter.
+const TOOL_LEAD_WORDS = `experience experienced familiarity familiar working work worked proficiency proficient
+expertise knowledge comfortable comfort skill skills hands-on fluency fluent`.split(/\s+/).filter(Boolean)
+  .map((word) => `[${word[0].toUpperCase()}${word[0]}]${word.slice(1)}`).join('|');
 const CANDIDATE = "[A-Z][A-Za-z0-9&.'’-]*(?:\\s+[A-Z][A-Za-z0-9&.'’-]*){0,2}";
 const PATTERNS = [
-  new RegExp(`\\b(?:at|join|about|with|to|from|for)\\s+(${CANDIDATE})`, 'g'),
+  new RegExp(`\\b(?:at|join|about|to|from|for)\\s+(${CANDIDATE})`, 'g'),
+  // "with" names a tool after experience words ("Experience working with
+  // CTGAN", "familiarity with Kiro"), so only other uses count.
+  new RegExp(`(?<!\\b(?:${TOOL_LEAD_WORDS})\\s+)\\b[Ww]ith\\s+(${CANDIDATE})`, 'g'),
   new RegExp(`(?:^|[\\n.!?]\\s*)(${CANDIDATE})\\s+(?:is|are|was|helps|builds|empowers|provides|offers|believes|creates|connects|enables|powers|serves|makes|has)\\b`, 'g'),
   new RegExp(`\\b(${CANDIDATE})['’]s\\b`, 'g'),
 ];
@@ -35,7 +42,9 @@ function escapeRegExp(value = '') {
 }
 
 function isKnownTerm(word) {
-  return TAXONOMY.some((term) => [term.name, ...(term.aliases || [])].some((alias) => String(alias).toLowerCase() === word.toLowerCase()));
+  // "GANs" and "LLMs" are the plural of a known skill, not a name.
+  const forms = [word.toLowerCase(), word.toLowerCase().replace(/s$/, '')];
+  return TAXONOMY.some((term) => [term.name, ...(term.aliases || [])].some((alias) => forms.includes(String(alias).toLowerCase())));
 }
 
 /**

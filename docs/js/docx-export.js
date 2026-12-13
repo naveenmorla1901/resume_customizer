@@ -162,7 +162,8 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
     Document, Paragraph, TextRun, AlignmentType, ExternalHyperlink,
   } = docx;
   const data = tailored || master;
-  const profile = master.profile;
+  // The tailored copy may leave links off ("don't include my LinkedIn").
+  const profile = tailored?.profile || master.profile;
   const children = [];
   const layout = data.layout || {};
   const onePage = data.format?.pages === 1;

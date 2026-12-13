@@ -361,6 +361,35 @@ function buildChecks(master = {}, resumeText = '') {
   return checks;
 }
 
+// A "Red Flags" / "Disqualifiers" list names what the employer does NOT want
+// (Tableau, dashboards, a pure analyst profile). Its tools are not
+// requirements, so they must never reach Skills, the summary or a bullet.
+const RED_FLAG_HEADING_RE = /^\W*(?:resume\s+)?(?:red\s+flags?|disqualifi\w*|deal[- ]?breakers?|automatic\s+(?:rejections?|disqualifiers?)|not\s+a\s+(?:good\s+)?fit|what\s+we(?:'|’)?re\s+not\s+looking\s+for|what\s+we\s+(?:don(?:'|’)?t|do\s+not)\s+want)\b[^\n]{0,40}$/i;
+const RED_FLAG_INLINE_RE = /^\W*(?:resume\s+)?(?:red\s+flags?|disqualifiers?|deal[- ]?breakers?)\s*[:–—-]/i;
+// A line that starts the next section: a known heading, or a short title-like
+// line without a checkbox or bullet ("Benefits", "About Us").
+const NEXT_SECTION_RE = /^(?![\s☐☑☒\-•*]).{2,50}$/;
+
+export function stripRedFlags(jd = '') {
+  const lines = String(jd || '').split(/\r?\n/);
+  const out = [];
+  let skipping = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    // "Red Flags" on its own line, or "Resume Red Flags: dashboards, …"
+    // inline: the list (and the inline line itself) is left out.
+    if (RED_FLAG_HEADING_RE.test(trimmed) || RED_FLAG_INLINE_RE.test(trimmed)) {
+      skipping = true;
+      continue;
+    }
+    if (skipping && trimmed && (GENERIC_HEADING_RE.test(trimmed) || (NEXT_SECTION_RE.test(line) && !/[.,;]$/.test(trimmed) && /^[A-Z]/.test(trimmed) && trimmed.split(/\s+/).length <= 5 && looksLikeTitle(trimmed)))) {
+      skipping = false;
+    }
+    if (!skipping) out.push(line);
+  }
+  return out.join('\n');
+}
+
 export function analyzeJd(jd = '') {
   const sections = splitJdSections(jd);
   const title = extractJobTitle(jd);

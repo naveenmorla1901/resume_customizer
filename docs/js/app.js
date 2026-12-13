@@ -10,6 +10,7 @@ import {
 import {
   buildAtsReport,
   extractUnknownTerms,
+  stripRedFlags,
 } from './ats.js';
 import { createDocxBlob } from './docx-export.js';
 import { importResumeFile } from './docx-import.js';
@@ -314,7 +315,7 @@ function setScoreColor(score) {
 }
 
 function renderAts(baseReport, report) {
-  const reportJd = state.tailoredJd || state.jd;
+  const reportJd = stripRedFlags(state.tailoredJd || state.jd || '');
   if (!report || !reportJd) {
     $('ats-card').hidden = true;
     $('notes-card').hidden = true;
@@ -490,7 +491,7 @@ function renderNotes(displayPlan) {
 }
 
 function refreshReports() {
-  const jd = (state.tailoredJd || state.jd).trim();
+  const jd = stripRedFlags((state.tailoredJd || state.jd).trim());
   const displayPlan = state.plan;
   if (!jd || !displayPlan || displayPlan.source === 'base') {
     $('ats-card').hidden = true;
@@ -872,8 +873,8 @@ async function tailorResume() {
     toast('Still reading the job posting URL. Try again in a moment.', '');
     return;
   }
-  const jd = await resolveJdInput();
-  if (!jd || jd.length < 80) {
+  const postedJd = await resolveJdInput();
+  if (!postedJd || postedJd.length < 80) {
     toast('Paste the full job description or a job posting URL first.', 'error');
     $('jd-input').focus();
     return;
@@ -886,6 +887,9 @@ async function tailorResume() {
   await nextFrame();
 
   try {
+    // The posting's "Red Flags" list names what the employer does not want;
+    // only DeepSeek reads it (as things to avoid), never the keyword steps.
+    const jd = stripRedFlags(postedJd);
     const baseReport = buildAtsReport(state.master, jd);
     const wantsAi = $('ai-toggle').checked && hasAiAccess(state.settings);
     // Job-specific notes for DeepSeek ("lead with the RAG project"). Local
@@ -903,7 +907,7 @@ async function tailorResume() {
       try {
         nextPlan = await requestAiPlan({
           master: state.master,
-          jd,
+          jd: postedJd,
           report: baseReport,
           settings: state.settings,
           signal: state.abort.signal,
@@ -956,9 +960,9 @@ async function tailorResume() {
     const fittedPlan = attachFitInfo(fit.plan, fit);
 
     state.plan = fittedPlan;
-    state.jd = jd;
-    state.tailoredJd = jd;
-    saveJd(jd);
+    state.jd = postedJd;
+    state.tailoredJd = postedJd;
+    saveJd(postedJd);
     savePlan(fittedPlan);
     saveSettings(state.settings);
 
