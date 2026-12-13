@@ -246,9 +246,9 @@ export function buildResumeDocx(docx, master, tailored, opts = {}) {
       docx,
       [
         new TextRun({ text: role.title || masterRole.title, bold: true, size: SIZE, font: FONT, color: BODY }),
-        new TextRun({ text: `, ${masterRole.company}`, size: SIZE, font: FONT, color: BODY }),
+        new TextRun({ text: `, ${role.company || masterRole.company}`, size: SIZE, font: FONT, color: BODY }),
       ],
-      masterRole.dates,
+      role.dates || masterRole.dates,
       { extra: oneExtra },
     ));
     for (const bullet of role.bullets || []) {

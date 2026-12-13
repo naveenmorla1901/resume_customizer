@@ -16,6 +16,11 @@ import { createDocxBlob } from './docx-export.js';
 import { importResumeFile } from './docx-import.js';
 import { emphasizePlan } from './emphasis.js';
 import { SAFETY_PX, basePlan, fitPlan } from './fit.js';
+import {
+  applyInstructionFacts,
+  instructionAwareFormat,
+  parseInstructionFacts,
+} from './instructions.js';
 import { ONE_PAGE_JD_LEAD, applyFormat, decideLayout } from './layout-mode.js';
 import { polishPlan } from './polish.js';
 import {
@@ -638,12 +643,12 @@ function updateAiHint() {
         ? `DeepSeek (${state.settings.model || DEFAULT_AI_SETTINGS.model}) will use the secure proxy. The key stays in the server-side secret.${rewrite}`
         : `DeepSeek (${state.settings.model || DEFAULT_AI_SETTINGS.model}) will select existing content for this job.${rewrite} The key is kept in memory for this tab only.`;
     } else {
-      hint.textContent = 'DeepSeek is off. Local tailoring will select, reorder, align, and trim existing content.';
+      hint.textContent = 'DeepSeek is off. Local tailoring will select, reorder, align, and trim existing content, and apply explicit years, company, and date changes.';
     }
   } else {
     hint.textContent = proxy
       ? 'Add the secure proxy URL in Settings. Local tailoring will be used until then.'
-      : 'No API key in this tab. Local tailoring will reorder, align, and trim existing content.';
+      : 'No API key in this tab. Local tailoring will reorder, align, and trim existing content, and apply explicit years, company, and date changes.';
   }
 }
 
@@ -850,7 +855,7 @@ function updateTailorNote() {
   if (state.plan && state.plan.source === 'deepseek') {
     note.textContent = 'DeepSeek selected existing content and may have reworded the summary and latest role. Review the notes and ATS report before exporting.';
   } else if (state.plan && state.plan.source === 'local') {
-    note.textContent = 'Local tailoring keeps your wording factual: it selected, aligned, reordered, and trimmed existing content.';
+    note.textContent = 'Local tailoring keeps your wording factual: it selected, aligned, reordered, and trimmed existing content, and applied any explicit years, company, or date changes.';
   } else {
     note.textContent = DEFAULT_TAILOR_NOTE;
   }
@@ -895,11 +900,15 @@ async function tailorResume() {
     // Job-specific notes for DeepSeek ("lead with the RAG project"). Local
     // tailoring has no model to read them.
     const instructions = ($('custom-instructions')?.value || '').trim().slice(0, 2000);
+    // Only the custom-instructions box can rename a company, move a date, or
+    // change the summary's years claim. The job description never can.
+    const instructionFacts = parseInstructionFacts(instructions, state.master);
     const pageMode = $('page-mode')?.value || state.settings.pageMode || 'auto';
     state.settings.pageMode = pageMode;
     // Decide one or two pages from the posting first, so DeepSeek writes for
     // the right space. DeepSeek's own view only decides unclear postings.
     let format = decideLayout({ jd, report: baseReport, preference: pageMode });
+    format = instructionAwareFormat(format, instructionFacts, pageMode, state.master);
     let nextPlan;
 
     if (wantsAi) {
@@ -916,6 +925,7 @@ async function tailorResume() {
         });
         if (nextPlan.aiFormat) {
           format = decideLayout({ jd, report: baseReport, preference: pageMode, ai: nextPlan.aiFormat });
+          format = instructionAwareFormat(format, instructionFacts, pageMode, state.master);
         }
       } catch (error) {
         if (state.abort.signal.aborted) {
@@ -936,9 +946,15 @@ async function tailorResume() {
       updateLoading('Selecting and aligning the strongest existing content…');
       nextPlan = buildLocalPlan(state.master, jd, baseReport);
       if (instructions) {
-        nextPlan.notes = [...(nextPlan.notes || []), 'Custom instructions are used only with DeepSeek, so local tailoring did not apply them.'];
+        nextPlan.notes = [...(nextPlan.notes || []), instructionFacts.years || instructionFacts.roles.length
+          ? 'Custom instructions changed the summary years, company name, or dates. Wording and emphasis requests need DeepSeek.'
+          : 'Custom instructions are used only with DeepSeek, so local tailoring did not apply them.'];
       }
     }
+
+    // Apply the explicit company, date, and years asks in both modes. The
+    // wording requests still depend on DeepSeek.
+    nextPlan = applyInstructionFacts(nextPlan, instructionFacts, state.master);
 
     if (state.settings.mirrorJobTitle !== false) {
       nextPlan = mirrorJobTitle(nextPlan, state.master, jd);
@@ -949,7 +965,10 @@ async function tailorResume() {
     if (state.settings.addJdKeywords !== false) {
       nextPlan = addJdKeywords(nextPlan, state.master, jd);
     }
-    nextPlan = applyFormat(nextPlan, state.master, jd, format, baseReport, { company: state.settings.targetCompany || '' });
+    nextPlan = applyFormat(nextPlan, state.master, jd, format, baseReport, {
+      company: state.settings.targetCompany || '',
+      years: instructionFacts.years,
+    });
     nextPlan = polishPlan(scrubRecruiterNoise(nextPlan), state.master);
 
     updateLoading(format.pages === 1 ? 'Fitting the resume to one Letter page…' : 'Fitting the resume to two Letter pages…');

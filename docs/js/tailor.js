@@ -1161,10 +1161,15 @@ export function normalizePlan(plan = {}, master = {}) {
     const incoming = experience.find((r) => r.id === role.id) || {};
     const bullets = Array.isArray(incoming.bullets) ? incoming.bullets.filter((b) => typeof b === 'string' && b.trim()) : role.bullets || [];
     const title = typeof incoming.title === 'string' ? normalizeText(incoming.title) : '';
+    const company = typeof incoming.company === 'string' ? normalizeText(incoming.company) : '';
+    // Keep the master's dash style: normalizeText would turn "–" into "-".
+    const dates = typeof incoming.dates === 'string' ? String(incoming.dates).replace(/\s+/g, ' ').trim() : '';
     return {
       id: role.id,
       bullets: bullets.length ? bullets : role.bullets || [],
       ...(title ? { title } : {}),
+      ...(company ? { company } : {}),
+      ...(dates ? { dates } : {}),
     };
   });
 
@@ -1247,6 +1252,8 @@ export function materializePlan(master, plan) {
       return {
         ...role,
         ...(selected?.title ? { title: selected.title } : {}),
+        ...(selected?.company ? { company: selected.company } : {}),
+        ...(selected?.dates ? { dates: selected.dates } : {}),
         bullets: selected?.bullets?.length ? selected.bullets : (role.bullets || []),
       };
     }),

@@ -626,7 +626,10 @@ function keepPinned(bullets = [], cap, pinned) {
   return { bullets: list, first };
 }
 
-export function applyFormat(inputPlan, master, jd, format, report = null, { company = '' } = {}) {
+export function applyFormat(inputPlan, master, jd, format, report = null, { company = '', years = '' } = {}) {
+  // A custom instruction may name the summary's years claim. It wins over the
+  // one-page (4+) and two-page (5+) defaults.
+  const summaryYears = String(years || '').trim() || (format.pages === 1 ? ONE_PAGE_YEARS : TWO_PAGE_YEARS);
   const pinned = pinMatcher(inputPlan.pinTerms || []);
   const pinKeywords = (inputPlan.pinTerms || []).map((name) => ({ name, weight: 10, required: true }));
   const keywords = [...pinKeywords, ...((report || analyzeJd(jd)).keywords || [])];
@@ -709,14 +712,14 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
     ));
     next.skills = compactSkills(next.skills, keywords);
     next.certifications = [];
-    summary = setSummaryYears(summary, ONE_PAGE_YEARS);
+    summary = setSummaryYears(summary, summaryYears);
     if (omitted.length) {
-      next.notes.push(`One-page format: left out ${omitted.map((role) => `${role.title} (${role.company})`).join(', ')}, coursework, and certifications, kept the ${ONE_PAGE_PROJECTS > 2 ? 'two or three' : 'two'} most relevant projects, and said ${ONE_PAGE_YEARS} years in the summary.`);
+      next.notes.push(`One-page format: left out ${omitted.map((role) => `${role.title} (${role.company})`).join(', ')}, coursework, and certifications, kept the ${ONE_PAGE_PROJECTS > 2 ? 'two or three' : 'two'} most relevant projects, and said ${summaryYears} years in the summary.`);
     }
   }
 
   if (format.pages !== 1) {
-    summary = setSummaryYears(summary, TWO_PAGE_YEARS);
+    summary = setSummaryYears(summary, summaryYears);
     summary = extendSummary(summary, master, report || analyzeJd(jd), companies);
   }
   const enrollment = enrollmentSentence(master, format);
