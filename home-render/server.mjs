@@ -5,7 +5,7 @@
  * (worker/render-page.mjs), one resume at a time, with a fresh Chrome per
  * job so nothing stays in memory between resumes.
  *
- *   POST /render   Bearer token, JSON { master, jd, ai, pages, company, jobTitle }
+ *   POST /render   Bearer token, JSON { master, jd, ai, pages, company, jobTitle, instructions }
  *                  -> application/pdf with an X-Resume-Meta header
  *   GET  /health   -> { ok, busy, queued, rendered, failed, startedAt }
  *
@@ -70,7 +70,7 @@ function readBody(req) {
   });
 }
 
-async function renderOne({ master, jd, ai, pages, company, jobTitle }) {
+async function renderOne({ master, jd, ai, pages, company, jobTitle, instructions }) {
   const browser = await puppeteer.launch({
     executablePath: CHROME_PATH,
     headless: true,
@@ -85,6 +85,7 @@ async function renderOne({ master, jd, ai, pages, company, jobTitle }) {
       ai,
       pages,
       company,
+      instructions,
     }, { allowRequest });
     let timer;
     const timeout = new Promise((_, reject) => {
@@ -105,7 +106,7 @@ async function handleRender(req, res) {
   try { body = JSON.parse(await readBody(req)); } catch (error) {
     return fail(res, error.status || 400, error.status ? error.message : 'Body must be JSON.');
   }
-  const { master, jd, ai, pages, company, jobTitle } = body || {};
+  const { master, jd, ai, pages, company, jobTitle, instructions } = body || {};
   if (!master || typeof master !== 'object' || !Array.isArray(master.experience)) return fail(res, 400, 'master is missing or invalid.');
   if (typeof jd !== 'string' || jd.trim().length < MIN_JD_CHARS) return fail(res, 400, 'jd is missing.');
 
@@ -120,6 +121,7 @@ async function handleRender(req, res) {
         pages,
         company: String(company || '').slice(0, 80),
         jobTitle: String(jobTitle || '').slice(0, 120),
+        instructions: String(instructions || '').slice(0, 2000),
       });
     } finally {
       stats.busy = false;

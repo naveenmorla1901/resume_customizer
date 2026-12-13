@@ -9,6 +9,7 @@ export const PROXY_URL = 'https://resume-deepseek-proxy.morla-naveen1901.workers
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 const PDF_TIMEOUT_MS = 60_000;
 const TAILOR_TIMEOUT_MS = 90_000;
+export const MAX_INSTRUCTIONS_CHARS = 2000;
 // Files the PDF never uses: the Word export library, the zip reader for
 // imports and the favicon. Skipping them saves browser time.
 const SKIPPED_ASSET_RE = /\/js\/vendor\/(?:docx\.iife|jszip\.min)\.js|\/favicon\.svg/;
@@ -38,7 +39,7 @@ export function normalizePages(value) {
  * requests (the home server limits the page to the app and the proxy).
  * Returns { pdf, meta }; the tab is closed, the browser is left open.
  */
-export async function renderResumePage(browser, { master, jd, ai, pages = 'auto', company = '' }, { allowRequest } = {}) {
+export async function renderResumePage(browser, { master, jd, ai, pages = 'auto', company = '', instructions = '' }, { allowRequest } = {}) {
   let page;
   try {
     page = await browser.newPage();
@@ -93,14 +94,16 @@ export async function renderResumePage(browser, { master, jd, ai, pages = 'auto'
       window.print = () => {};
     });
 
-    await page.evaluate(({ jobDescription, useAI }) => {
+    await page.evaluate(({ jobDescription, useAI, notes }) => {
       const input = document.getElementById('jd-input');
       if (!input) throw new Error('Job description input was not found.');
       input.value = jobDescription;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       const toggle = document.getElementById('ai-toggle');
       if (toggle) toggle.checked = Boolean(useAI);
-    }, { jobDescription: jd, useAI: ai });
+      const box = document.getElementById('custom-instructions');
+      if (box) box.value = notes;
+    }, { jobDescription: jd, useAI: ai, notes: String(instructions || '').slice(0, MAX_INSTRUCTIONS_CHARS) });
 
     await page.click('#btn-tailor');
     await page.waitForFunction(() => {

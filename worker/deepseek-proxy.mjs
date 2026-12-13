@@ -2,7 +2,7 @@ import puppeteer from '@cloudflare/puppeteer';
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler } from 'agents/mcp/server';
 import { z } from 'zod';
-import { renderResumePage, withJobTitle } from './render-page.mjs';
+import { MAX_INSTRUCTIONS_CHARS, renderResumePage, withJobTitle } from './render-page.mjs';
 
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -817,13 +817,13 @@ async function browserStatus(env) {
   return out;
 }
 
-async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company = '', jobTitle = '' }) {
+async function generatePdf(env, { master, jd: rawJd, ai, pages = 'auto', company = '', jobTitle = '', instructions = '' }) {
   if (!env.BROWSER) throw new Error('BROWSER binding is not configured.');
   const jd = withJobTitle(rawJd, jobTitle);
 
   const browser = await acquireBrowser(env);
   try {
-    return await renderResumePage(browser, { master, jd, ai, pages, company });
+    return await renderResumePage(browser, { master, jd, ai, pages, company, instructions });
   } finally {
     // Close the browser so idle time does not use up the daily allowance.
     try { await browser.close(); } catch { try { browser.disconnect(); } catch { /* already gone */ } }
@@ -866,7 +866,7 @@ async function renderPdf(env, args) {
   throw firstError;
 }
 
-async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, jobTitle },
+async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, jobTitle, instructions },
   { name = 'backup', timeout = BACKUP_TIMEOUT_MS } = {}) {
   const response = await fetch(`${backupUrl}${RENDER_ROUTE}`, {
     method: 'POST',
@@ -874,7 +874,7 @@ async function renderOnBackup(env, backupUrl, { master, jd, ai, pages, company, 
       'Content-Type': 'application/json',
       Authorization: `Bearer ${env.PDF_API_TOKEN}`,
     },
-    body: JSON.stringify({ master, jd, ai, pages, company, jobTitle }),
+    body: JSON.stringify({ master, jd, ai, pages, company, jobTitle, instructions }),
     signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
@@ -897,7 +897,7 @@ async function handleRender(request, env) {
   if (request.method !== 'POST') return apiError('Method not allowed. Use POST.', 405);
   const parsed = await readJsonBody(request, MAX_RENDER_BODY_BYTES);
   if (parsed.error) return apiError(parsed.error, parsed.status);
-  const { master, jd, ai, pages, company, jobTitle } = parsed.body || {};
+  const { master, jd, ai, pages, company, jobTitle, instructions } = parsed.body || {};
   if (!isMaster(master)) return apiError('master is missing or invalid.', 400);
   if (typeof jd !== 'string' || jd.trim().length < MIN_JD_CHARS) return apiError('jd is missing.', 400);
   try {
@@ -908,6 +908,7 @@ async function handleRender(request, env) {
       pages,
       company: String(company || '').slice(0, 80),
       jobTitle: String(jobTitle || '').slice(0, 120),
+      instructions: String(instructions || '').slice(0, MAX_INSTRUCTIONS_CHARS),
     });
     return new Response(pdf, {
       status: 200,
@@ -1013,6 +1014,7 @@ function createResumeMcpServer(env, baseUrl) {
       'The resume is built from Naveen Morla\'s stored master resume and keeps the existing layout, fonts, and clickable project links.',
       'Pass filename only when the user asks for a specific one; keep it short (for example "Naveen_Morla_ML_Engineer"), without levels, req IDs, team names, or dates. Long names are shortened automatically and the .pdf extension is added.',
       'DeepSeek tailoring is on by default; pass ai=false only when the user asks for fast, deterministic local tailoring.',
+      'Pass instructions for anything the user wants done differently for this job (for example "lead with the RAG project" or "mention Snowflake in the latest role"). DeepSeek follows them; local tailoring (ai=false) ignores them.',
     ].join(' '),
     inputSchema: z.object({
       jobDescription: z.string().max(MAX_JD_CHARS).optional().describe('The complete job description text, not just the job title. Provide this or jobUrl.'),
@@ -1022,8 +1024,9 @@ function createResumeMcpServer(env, baseUrl) {
       ai: z.boolean().optional().describe('true or omitted = DeepSeek tailoring (default); false = deterministic local tailoring.'),
       pages: z.enum(['auto', '1', '2']).optional().describe('Resume length. "auto" (default) decides from the job: under 5 years or a grad/intern role = 1 page, otherwise 2. Use "1" or "2" only when the user asks.'),
       filename: z.string().max(140).optional().describe('Short output filename, for example "Naveen_Morla_ML_Engineer". Levels, req IDs, team names, and dates are removed and the name is capped at about 40 characters.'),
+      instructions: z.string().max(MAX_INSTRUCTIONS_CHARS).optional().describe('Optional custom instructions for this resume, in plain words: what to emphasize, add, move or leave out. Used only with DeepSeek tailoring.'),
     }),
-  }, async ({ jobDescription, jobUrl, jobTitle, company, ai, filename, pages }) => {
+  }, async ({ jobDescription, jobUrl, jobTitle, company, ai, filename, pages, instructions }) => {
     const safeCompany = String(company || '').trim().slice(0, 80);
     const safeTitle = String(jobTitle || '').trim().slice(0, 120);
     const name = pdfFilename(safeCompany, filename, safeTitle);
@@ -1049,7 +1052,10 @@ function createResumeMcpServer(env, baseUrl) {
         company: safeCompany,
         jobTitle: safeTitle,
       });
-      const { pdf, meta } = await renderPdf(env, { master, jd, ai: useAi, pages, company: safeCompany, jobTitle: safeTitle });
+      const { pdf, meta } = await renderPdf(env, {
+        master, jd, ai: useAi, pages, company: safeCompany, jobTitle: safeTitle,
+        instructions: String(instructions || '').trim().slice(0, MAX_INSTRUCTIONS_CHARS),
+      });
       const id = await storePdf(env, pdf, name);
       const url = id ? `${baseUrl}${FILE_ROUTE_PREFIX}${id}` : null;
       await recordHistory(env, {
@@ -1066,9 +1072,12 @@ function createResumeMcpServer(env, baseUrl) {
         jobSource: source?.url || '',
       });
       const mode = useAi ? 'DeepSeek AI rewrite' : 'deterministic local tailoring';
+      const instructionLine = !String(instructions || '').trim() ? ''
+        : useAi ? 'Custom instructions were passed to DeepSeek.' : 'Custom instructions were ignored: they need DeepSeek (ai=true).';
       const lines = [
         `Resume PDF generated with ${mode}.`,
         source ? `Job description read from ${source.url}.` : '',
+        instructionLine,
         `Filename: ${name}`,
         url
           ? `Download (link expires in 60 minutes): ${url}`
@@ -1216,7 +1225,10 @@ async function handleTailorPdf(request, env) {
       company,
       jobTitle,
     });
-    const { pdf, meta } = await renderPdf(env, { master, jd, ai, pages: body.pages, company, jobTitle });
+    const { pdf, meta } = await renderPdf(env, {
+      master, jd, ai, pages: body.pages, company, jobTitle,
+      instructions: String(body.instructions || '').trim().slice(0, MAX_INSTRUCTIONS_CHARS),
+    });
     const id = await storePdf(env, pdf, filename);
     await recordHistory(env, {
       status: 'ok',

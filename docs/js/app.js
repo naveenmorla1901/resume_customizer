@@ -888,6 +888,9 @@ async function tailorResume() {
   try {
     const baseReport = buildAtsReport(state.master, jd);
     const wantsAi = $('ai-toggle').checked && hasAiAccess(state.settings);
+    // Job-specific notes for DeepSeek ("lead with the RAG project"). Local
+    // tailoring has no model to read them.
+    const instructions = ($('custom-instructions')?.value || '').trim().slice(0, 2000);
     const pageMode = $('page-mode')?.value || state.settings.pageMode || 'auto';
     state.settings.pageMode = pageMode;
     // Decide one or two pages from the posting first, so DeepSeek writes for
@@ -905,6 +908,7 @@ async function tailorResume() {
           settings: state.settings,
           signal: state.abort.signal,
           format,
+          instructions,
         });
         if (nextPlan.aiFormat) {
           format = decideLayout({ jd, report: baseReport, preference: pageMode, ai: nextPlan.aiFormat });
@@ -927,6 +931,9 @@ async function tailorResume() {
       }
       updateLoading('Selecting and aligning the strongest existing content…');
       nextPlan = buildLocalPlan(state.master, jd, baseReport);
+      if (instructions) {
+        nextPlan.notes = [...(nextPlan.notes || []), 'Custom instructions are used only with DeepSeek, so local tailoring did not apply them.'];
+      }
     }
 
     if (state.settings.mirrorJobTitle !== false) {

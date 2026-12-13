@@ -422,7 +422,7 @@ function validatePlan(raw, master, report, opts = {}) {
   return { ...plan, ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}) };
 }
 
-function buildPrompt(master, jd, report, settings = {}, format = null) {
+function buildPrompt(master, jd, report, settings = {}, format = null, instructions = '') {
   const onePage = format?.pages === 1;
   const projectCount = onePage ? 'two or three' : 'exactly four';
   const matched = report.matched.filter((k) => k.score).slice(0, 24).map((k) => ({ name: k.name, category: k.category, count: k.count }));
@@ -519,6 +519,15 @@ GOOD: "Translated leadership questions into **Power BI** reporting requirements 
     : '';
   const jdBulletsShape = wantJdBullets ? '\n  "jd_bullets": ["new JD-aligned bullet 1", "new JD-aligned bullet 2"],' : '';
 
+  const userInstructions = String(instructions || '').trim().slice(0, 2000);
+  const instructionsSection = userInstructions ? `=== SECTION: CANDIDATE'S INSTRUCTIONS (this job only) ===
+The candidate wrote these instructions for this resume. Follow them in the section they name. Where one conflicts with a section rule above, the instruction wins, except: keep every experience id, keep the JSON shape in OUTPUT, and never change a company, job title, date or degree.
+"""
+${userInstructions}
+"""
+In notes, say in one line how you applied each instruction, or why you could not.
+
+` : '';
   const system = `You are a senior technical resume writer. You tailor an existing resume to one job so a recruiter sees the related experience within six seconds. Work section by section and follow each section's own rules.
 
 === GLOBAL RULES (every section) ===
@@ -579,7 +588,7 @@ ${onePage
 - "pages": 1 when the job asks for under 5 years, or is an internship, new-grad, graduate, university or entry-level role; otherwise 2.
 - "grad_role": true only for internships, co-ops, new-grad, graduate-program, university-hire or early-career postings, or postings that require current enrollment.
 
-=== OUTPUT ===
+${instructionsSection}=== OUTPUT ===
 Before answering, check every section once more against its BAD examples and fix anything that looks like them.
 Return ONLY a JSON object with this exact shape:
 {
@@ -608,13 +617,13 @@ The keep arrays are 0-based indices into that item's master bullets. Keep every 
   ];
 }
 
-export async function requestAiPlan({ master, jd, report, settings, signal, format = null }) {
+export async function requestAiPlan({ master, jd, report, settings, signal, format = null, instructions = '' }) {
   if (!hasAiAccess(settings)) {
     throw new AiError(settings?.connectionMode === 'proxy'
       ? 'Add the secure proxy URL in Settings, or use local tailoring.'
       : 'Enter a DeepSeek API key in Settings for this tab, or use the secure proxy.');
   }
-  const messages = buildPrompt(master, jd, report, settings, format);
+  const messages = buildPrompt(master, jd, report, settings, format, instructions);
   const { content, usage } = await callApi(settings, messages, 3600, signal);
   let parsed;
   try {
