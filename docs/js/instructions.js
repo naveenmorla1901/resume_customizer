@@ -115,6 +115,22 @@ function instructionClauses(text = '') {
     .filter(Boolean);
 }
 
+/**
+ * Glue a role-first clause back to its instruction: "For THK, use August 2023
+ * to June 2025" splits at the comma into "For THK" and the date half. Without
+ * this, the date half has no role and the edit is silently dropped.
+ */
+function instructionClausesWithContinuations(text = '', master = {}) {
+  const clauses = [];
+  for (const clause of instructionClauses(text)) {
+    const continuation = !roleForClause(clause, master)
+      && (hasDateLanguage(clause) || /\b(?:company|employer)\b/i.test(clause));
+    if (continuation && clauses.length) clauses[clauses.length - 1] += ` ${clause}`;
+    else clauses.push(clause);
+  }
+  return clauses;
+}
+
 function stripLegalSuffix(company = '') {
   return normalizeText(company)
     .replace(/[.,]/g, ' ')
@@ -582,15 +598,9 @@ function padTenure(roles = [], master = {}, years = '', instructions = '', now =
 export function parseInstructionFacts(text = '', master = {}, options = {}) {
   const instructions = String(text || '').trim();
   if (!instructions) return { years: '', roles: [] };
-  // A clause split at "and" can be only the second half of a date change
-  // ("... and end Present"), so glue such continuations back on.
-  const clauses = [];
-  for (const clause of instructionClauses(instructions)) {
-    const continuation = !roleForClause(clause, master)
-      && (hasDateLanguage(clause) || /\b(?:company|employer)\b/i.test(clause));
-    if (continuation && clauses.length) clauses[clauses.length - 1] += ` ${clause}`;
-    else clauses.push(clause);
-  }
+  // A clause split at "and" or a comma can carry only the second half of a
+  // date change ("... and end Present", "For THK, use August 2023").
+  const clauses = instructionClausesWithContinuations(instructions, master);
   const roles = [];
   for (const clause of clauses) {
     const role = roleForClause(clause, master);
@@ -622,7 +632,7 @@ export function parseInstructionFacts(text = '', master = {}, options = {}) {
 
 /** True when the custom instructions explicitly allow this kind of edit. */
 export function instructionChangeAllowed(text = '', role = {}, kind = '', value = '', master = {}) {
-  const clauses = instructionClauses(text).filter((clause) => (
+  const clauses = instructionClausesWithContinuations(text, master).filter((clause) => (
     master?.experience?.length
       ? roleForClause(clause, master)?.id === role.id
       : roleMentionedIn(clause, role)
