@@ -498,11 +498,15 @@ function datesForClause(clause = '', role = {}) {
  * shows 7+ years in total"). That is a date edit, not just a summary claim.
  */
 function wantsTenurePadding(instructions = '') {
-  return instructionClauses(instructions).some((clause) => (
-    /\b(?:add|extend|stretch|pad|increase|bump|make)\b/i.test(clause)
-    && /\b(?:months?|years?)\b/i.test(clause)
-    && /\b(?:experience|resume|total|overall|career|work\s+history)\b/i.test(clause)
-  ));
+  return instructionClauses(instructions).some((clause) => {
+    if (!/\b(?:add|extend|stretch|pad|increase|bump|make)\b/i.test(clause)) return false;
+    const hasAmount = /\b(?:months?|years?)\b/i.test(clause);
+    const hasContext = /\b(?:experience|resume|total|overall|career|work\s+history)\b/i.test(clause);
+    // "add the remaining experience to the Data Analyst role" delegates the
+    // amount to the years claim even without the word "months" or "years".
+    const addsRemainder = /\bremaining\b/i.test(clause) && /\b(?:experience|time|months?|years?)\b/i.test(clause);
+    return (hasAmount && hasContext) || addsRemainder;
+  });
 }
 
 function roleDateValueRange(dates = '', nowValue = 0) {
@@ -583,7 +587,7 @@ export function parseInstructionFacts(text = '', master = {}, options = {}) {
   const clauses = [];
   for (const clause of instructionClauses(instructions)) {
     const continuation = !roleForClause(clause, master)
-      && (dateCueForClause(clause) || /\b(?:company|employer)\b/i.test(clause));
+      && (hasDateLanguage(clause) || /\b(?:company|employer)\b/i.test(clause));
     if (continuation && clauses.length) clauses[clauses.length - 1] += ` ${clause}`;
     else clauses.push(clause);
   }
