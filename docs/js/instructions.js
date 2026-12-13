@@ -20,6 +20,7 @@ const WORD_NUMBERS = {
   twenty: 20, twentyone: 21, twentytwo: 22, twentythree: 23, twentyfour: 24,
   twentyfive: 25,
 };
+const DURATION_WORD_RE = '(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a\\s+few|few|couple(?:\\s+of)?|several)';
 const LEGAL_SUFFIX_RE = /\b(?:inc|llc|ltd|limited|corp|corporation|co|company|pvt|private|plc|gmbh)\b/gi;
 // When the candidate names a sector or type instead of a specific employer
 // ("any bank"), the exact name is delegated: pick a plain sector-appropriate
@@ -71,6 +72,29 @@ function readNumber(token = '') {
   const raw = String(token || '').toLowerCase().replace(/[-\s]/g, '');
   if (/^\d{1,2}$/.test(raw)) return Number(raw);
   return WORD_NUMBERS[raw] || 0;
+}
+
+/** "7 months", "one year", "a few months" -> a number of months. */
+function readDurationMonths(token = '', unit = '') {
+  const raw = String(token || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  let value = readNumber(raw);
+  if (!value && /^(?:a\s+)?few$|^several$/.test(raw)) value = 3;
+  if (!value && /^(?:a\s+)?couple(?:\s+of)?$/.test(raw)) value = 2;
+  if (!value) return 0;
+  return /^years?$/.test(unit) ? value * 12 : value;
+}
+
+/**
+ * A request to add time to a role, e.g. "add 7 months to THK" or "extend THK
+ * by one year". Returns the month count; explicit dates are handled separately.
+ */
+function durationAmountForClause(clause = '') {
+  const match = new RegExp(`\\b(?:add|extend|increase|stretch|pad|bump)\\b([^.\\n]{0,80}?)\\b(${DURATION_WORD_RE})\\s*(months?|years?)\\b`, 'i').exec(String(clause || ''));
+  if (!match) return 0;
+  // "extend the experience to 7 years" names a target total, not 84 extra
+  // months. The years-padding pass handles that case.
+  if (/\b(?:to|until|till|toward(?:s)?|reach(?:ing)?)\s*$/i.test(match[1])) return 0;
+  return readDurationMonths(match[2], match[3]);
 }
 
 /**
@@ -182,7 +206,7 @@ function roleMentionedIn(text = '', role = {}) {
 function roleForClause(clause = '', master = {}) {
   const roles = master.experience || [];
   const lower = clause.toLowerCase();
-  if (/\b(?:recent|latest|most recent|current|first|last)\s+(?:role|position|job|employer|company|experience)\b/.test(lower)) return roles[0] || null;
+  if (/\b(?:recent|latest|most recent|current|first|last)\s+(?:role|position|job|employer|company|experience|title|one)\b/.test(lower)) return roles[0] || null;
   const ordinals = [
     [/\b(?:second|2nd)\s+(?:role|position|job|employer|company)\b/, 1],
     [/\b(?:third|3rd)\s+(?:role|position|job|employer|company)\b/, 2],
@@ -218,6 +242,7 @@ function cleanCompanyValue(value = '') {
     .replace(/[\s,;:.]+$/, '')
     .trim();
   if (!text || looksLikeDate(text)) return '';
+  if (new RegExp(`^(?:${DURATION_WORD_RE})\\s+(?:months?|years?)$`, 'i').test(text)) return '';
   const words = text.split(/\s+/).slice(0, 9);
   text = words.join(' ').replace(/[\s,;:.]+$/, '').replace(/\s+\band\b\s*$/i, '');
   return text.length >= 2 && text.length <= 80 ? text : '';
@@ -229,6 +254,8 @@ function companyChangeForClause(clause = '', role = {}) {
   if (!company) return '';
   // A title-only request ("change THK title to ...") is not a company rename.
   if (/\b(?:job\s+title|title|position)\b/i.test(clause) && !/\b(?:company|employer)\b/i.test(clause)) return '';
+  // "extend THK by 7 months" adds time; it does not rename THK to "7 months".
+  if (durationAmountForClause(clause) && !/\b(?:company|employer)\b/i.test(clause)) return '';
   const aliases = [...roleAliasScores(role).entries()]
     .filter(([alias, score]) => score >= 60 && alias.length >= 3)
     .sort((a, b) => b[0].length - a[0].length)
@@ -269,6 +296,142 @@ function companyChangeForClause(clause = '', role = {}) {
     if (value.toLowerCase() !== company.toLowerCase()) return value;
   }
   return '';
+}
+
+function cleanTitleValue(value = '') {
+  let text = String(value || '').trim();
+  text = text
+    .replace(/^["“']+|["”']+$/g, '')
+    .replace(/^(?:to|as|is|be)\s+/i, '')
+    .split(/\s*(?:[.;!?]|,\s*(?:and|but|also|then)\b|\band\s+(?:remove|drop|delete|change|rename|update|replace|keep|use|make)\b|\bso\s+that\b|\bso\b|\bwhich\b|\bwhile\b)/i)[0]
+    .replace(/[\s,;:.]+$/, '')
+    .trim();
+  if (!text || text.length < 2 || text.length > 80) return '';
+  return text;
+}
+
+function titleSeparator(title = '') {
+  if (/\s*\/\s*/.test(title)) return ' / ';
+  if (/\s*\|\s*/.test(title)) return ' | ';
+  if (/\s*[–—]\s*/.test(title)) return ' – ';
+  return ', ';
+}
+
+/** The words after a removal verb: "remove business intelligence from ..." */
+function titleRemovalPhrase(clause = '') {
+  const patterns = [
+    /\b(?:remove|drop|delete|strip)\b\s+(?:the\s+)?(?:word\s+|words\s+|phrase\s+|part\s+)?["“']?(.+?)["”']?\s+\b(?:from|in|out\s+of|off)\b/i,
+    /\btake\s+(.+?)\s+out\s+of\b/i,
+    /\b(?:remove|drop|delete|strip)\b\s+(?:the\s+)?(?:word\s+|words\s+|phrase\s+|part\s+)?["“']?(.+?)["”']?\s*$/i,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(String(clause || ''));
+    if (!match) continue;
+    const value = normalizeText(match[1])
+      .replace(/^(?:the\s+)?/, '')
+      .replace(/\s+(?:part|word|words|phrase)$/i, '')
+      .replace(/[\s,;:.]+$/, '')
+      .trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+/**
+ * A title edit: "remove business intelligence from the recent title",
+ * "change the title to Data Scientist". Titles are otherwise left alone.
+ */
+function titleChangeForClause(clause = '', role = {}) {
+  const current = normalizeText(role.title || '');
+  if (!current) return '';
+  const titleContext = /\b(?:title|job\s+title|position\s+title)\b/i.test(clause);
+
+  // Explicit new title: "change the title to Data Scientist".
+  if (titleContext) {
+    const toMatch = /\b(?:job\s+)?title\b[^.\n]{0,50}?\b(?:to|as|should\s+be|should\s+read|reads?|becomes?|is)\b\s*["“']?([^"”'.\n]{2,80})/i.exec(clause);
+    if (toMatch) {
+      const value = cleanTitleValue(toMatch[1]);
+      if (value && value.toLowerCase() !== current.toLowerCase()) return value;
+    }
+    const colon = /\b(?:job\s+)?title\s*[:=-]\s*["“']?([^"”'.\n]{2,80})/i.exec(clause);
+    if (colon) {
+      const value = cleanTitleValue(colon[1]);
+      if (value && value.toLowerCase() !== current.toLowerCase()) return value;
+    }
+  }
+
+  // "change Data Scientist, Business Intelligence to Data Scientist".
+  const fromTo = /\b(?:change|rename|update|replace|shorten)\b\s+["“']?([^"”'.\n]{2,80}?)["”']?\s+\bto\b\s+["“']?([^"”'.\n]{2,80})/i.exec(clause);
+  if (fromTo) {
+    const from = normalizeText(fromTo[1]);
+    const value = cleanTitleValue(fromTo[2]);
+    if (value && current.toLowerCase().includes(from.toLowerCase()) && value.toLowerCase() !== current.toLowerCase()) return value;
+  }
+
+  if (!/\b(?:remove|drop|delete|strip|take\b|without)\b/i.test(clause)) return '';
+  const phrase = titleRemovalPhrase(clause);
+  if (!phrase) return '';
+  const targets = phrase.split(/\s+and\s+/i).map((item) => item.trim()).filter(Boolean);
+  let next = current;
+  for (const target of targets) {
+    const segments = next.split(/\s*(?:,|\/|\||–|—|-)\s*/).filter(Boolean);
+    const targetLower = target.toLowerCase();
+    const matchedIndex = segments.findIndex((segment) => {
+      if (hasPhrase(segment, target) || hasPhrase(target, segment)) return true;
+      const initials = segment.split(/\s+/).map((word) => word[0]).join('');
+      return targetLower.length >= 2 && targetLower === initials.toLowerCase();
+    });
+    // "remove the data scientist role" may mean the job itself, not its
+    // title. Only remove the role-name segment when the ask says "title".
+    if (matchedIndex === 0 && !titleContext) continue;
+    if (matchedIndex >= 0 && segments.length > 1) {
+      next = segments.filter((_, index) => index !== matchedIndex).join(titleSeparator(next));
+      continue;
+    }
+    if (hasPhrase(next, target)) {
+      next = next.replace(new RegExp(`\\s*(?:,|/|\\||-|–|—)?\\s*${escapeRegExp(target)}\\s*(?:,|/|\\||-|–|—)?`, 'i'), ' ');
+    } else if (/^bi$/i.test(target) && hasPhrase(next, 'Business Intelligence')) {
+      next = next.replace(/\s*(?:,|\/|\||-|–|—)?\s*Business Intelligence\s*(?:,|\/|\||-|–|—)?/i, ' ');
+    }
+  }
+  next = next.replace(/\s+/g, ' ').replace(/[\s,;:/|–—-]+$/, '').trim();
+  return next && next.toLowerCase() !== current.toLowerCase() ? next : '';
+}
+
+function titleMentions(title = '', phrase = '') {
+  const value = normalizeText(phrase);
+  if (!value) return false;
+  if (hasPhrase(title, value)) return true;
+  const initials = normalizeText(title).split(/\s+/).map((word) => word[0]).join('');
+  return value.length >= 2 && value.toLowerCase() === initials.toLowerCase();
+}
+
+/**
+ * Pick the role a title edit belongs to. "Business Intelligence" appears in
+ * only one master title, so that is a stronger signal than a repeated
+ * "Data Scientist" alias.
+ */
+function roleForTitleClause(clause = '', master = {}) {
+  const roles = master.experience || [];
+  const direct = roleForClause(clause, master);
+  if (direct) return direct;
+  const titleContext = /\b(?:title|job\s+title|position\s+title)\b/i.test(clause);
+  const changeVerb = /\b(?:change|rename|update|replace|shorten)\b/i.test(clause);
+  const removalVerb = /\b(?:remove|drop|delete|strip|take\b|without)\b/i.test(clause);
+  if (!titleContext && !changeVerb && !removalVerb) return null;
+  const phrase = titleRemovalPhrase(clause);
+  if (phrase) {
+    const matches = roles.filter((role) => titleMentions(role.title, phrase));
+    if (matches.length === 1) return matches[0];
+  }
+  const fromTo = /\b(?:change|rename|update|replace|shorten)\b\s+["“']?([^"”'.\n]{2,80}?)["”']?\s+\bto\b/i.exec(clause);
+  if (fromTo) {
+    const from = normalizeText(fromTo[1]).toLowerCase();
+    const matches = roles.filter((role) => normalizeText(role.title).toLowerCase().includes(from));
+    if (matches.length === 1) return matches[0];
+  }
+  // "my title" / "the title" with no other role usually means the latest role.
+  return titleContext ? roles[0] || null : null;
 }
 
 function dateCueForClause(clause = '') {
@@ -513,7 +676,7 @@ function datesForClause(clause = '', role = {}) {
  * The candidate can delegate the month count ("add a few months so the resume
  * shows 7+ years in total"). That is a date edit, not just a summary claim.
  */
-function wantsTenurePadding(instructions = '') {
+function wantsTenurePadding(instructions = '', years = '') {
   return instructionClauses(instructions).some((clause) => {
     if (!/\b(?:add|extend|stretch|pad|increase|bump|make)\b/i.test(clause)) return false;
     const hasAmount = /\b(?:months?|years?)\b/i.test(clause);
@@ -521,7 +684,8 @@ function wantsTenurePadding(instructions = '') {
     // "add the remaining experience to the Data Analyst role" delegates the
     // amount to the years claim even without the word "months" or "years".
     const addsRemainder = /\bremaining\b/i.test(clause) && /\b(?:experience|time|months?|years?)\b/i.test(clause);
-    return (hasAmount && hasContext) || addsRemainder;
+    // With a years target, "add months as needed" can be in its own clause.
+    return (hasAmount && (hasContext || Boolean(years))) || addsRemainder;
   });
 }
 
@@ -562,36 +726,48 @@ function monthLabel(value = 0) {
   return `${MONTH_LABELS[month]} ${year}`;
 }
 
+/** Move a role's start backwards by a number of months, keeping its end. */
+function extendRoleStart(role = {}, months = 0) {
+  if (!role?.dates || !Number.isFinite(months) || months <= 0) return null;
+  const current = splitCurrentRange(role.dates || '');
+  const startValue = datePartValue(current.start);
+  const endValue = datePartValue(current.end);
+  const newStart = startValue - months;
+  if (!Number.isFinite(startValue) || !Number.isFinite(newStart)) return null;
+  if (endValue !== Infinity && newStart >= endValue) return null;
+  return {
+    id: role.id,
+    dates: `${monthLabel(newStart)}${current.separator}${current.end}`,
+    previousStart: current.start,
+    newStart: monthLabel(newStart),
+    months,
+    title: role.title || role.company || role.id,
+  };
+}
+
 /**
  * Extend the oldest role backwards until the listed roles add up to the
  * requested years. Only runs when the instructions explicitly ask to add
  * months/years; a bare "7+ years" summary claim never changes dates.
  */
 function padTenure(roles = [], master = {}, years = '', instructions = '', now = new Date()) {
-  if (!years || !wantsTenurePadding(instructions)) return null;
+  if (!years || !wantsTenurePadding(instructions, years)) return null;
   const target = Number.parseInt(years, 10) * 12;
   if (!Number.isFinite(target) || target <= 0) return null;
   const nowValue = now.getFullYear() * 12 + now.getMonth();
   const report = tenureReport(master, roles, nowValue);
   if (!report.earliest || report.total >= target) return null;
   const role = report.earliest.role;
+  const override = roles.find((item) => item.id === role.id);
   // An explicit start date in the instructions is a hard boundary; do not
-  // overrule it with an automatic extension.
-  if (roles.some((item) => item.id === role.id && item.dates)) return null;
-  const current = splitCurrentRange(role.dates || '');
-  const startValue = datePartValue(current.start);
-  const endValue = /^(?:present|current(?:ly)?|now)$/i.test(current.end) ? nowValue : datePartValue(current.end);
-  if (!Number.isFinite(startValue) || !Number.isFinite(endValue)) return null;
+  // overrule it with an automatic extension. A duration edit is flexible: the
+  // years target may need more months than the amount named.
+  if (override?.dates && !override.flexible) return null;
+  const effective = override?.dates ? { ...role, dates: override.dates } : role;
   const need = target - report.total;
-  const newStart = startValue - need;
-  if (!Number.isFinite(newStart) || newStart >= endValue) return null;
-  return {
-    id: role.id,
-    dates: `${monthLabel(newStart)}${current.separator}${current.end}`,
-    previousStart: current.start,
-    newStart: monthLabel(newStart),
-    title: role.title || role.company || role.id,
-  };
+  const extended = extendRoleStart(effective, need);
+  if (!extended) return null;
+  return { ...extended, id: role.id, title: role.title || role.company || role.id };
 }
 
 /** All explicit role edits in the custom instructions. */
@@ -601,26 +777,69 @@ export function parseInstructionFacts(text = '', master = {}, options = {}) {
   // A clause split at "and" or a comma can carry only the second half of a
   // date change ("... and end Present", "For THK, use August 2023").
   const clauses = instructionClausesWithContinuations(instructions, master);
+  const years = parseYearsClaim(instructions);
+  const now = options.now instanceof Date ? options.now : new Date();
+  const nowValue = now.getFullYear() * 12 + now.getMonth();
   const roles = [];
+  const notes = [];
   for (const clause of clauses) {
-    const role = roleForClause(clause, master);
+    const role = roleForTitleClause(clause, master);
     if (!role) continue;
     const entry = roles.find((item) => item.id === role.id) || { id: role.id };
     if (!entry.company) {
       const company = companyChangeForClause(clause, role);
       if (company) entry.company = company;
     }
+    if (!entry.title) {
+      const title = titleChangeForClause(clause, role);
+      if (title) entry.title = title;
+    }
     if (!entry.dates && hasDateLanguage(clause)) {
       const dates = datesForClause(clause, role);
       if (dates) entry.dates = dates;
     }
-    if (entry.company || entry.dates) {
+    if (!entry.dates) {
+      // "add 7 months to THK" / "extend THK by one year": move that role's
+      // start back so the role itself gets longer. Explicit dates above win.
+      const months = durationAmountForClause(clause);
+      if (months) {
+        const extended = extendRoleStart(role, months);
+        if (extended) {
+          entry.dates = extended.dates;
+          entry.flexible = true;
+        }
+      }
+    }
+    if (entry.company || entry.dates || entry.title) {
       if (!roles.includes(entry)) roles.push(entry);
     }
   }
-  const years = parseYearsClaim(instructions);
-  const notes = [];
-  const padded = padTenure(roles, master, years, instructions, options.now instanceof Date ? options.now : new Date());
+  // "Add 7 months to my total experience" names no role: lengthen the oldest
+  // role, the same one the automatic years padding uses.
+  if (!roles.some((entry) => entry.flexible)) {
+    for (const clause of clauses) {
+      if (roleForClause(clause, master)) continue;
+      const months = durationAmountForClause(clause);
+      if (!months) continue;
+      if (!/\b(?:experience|resume|total|overall|career|work\s+history)\b/i.test(clause)) continue;
+      const report = tenureReport(master, roles, nowValue);
+      const role = report.earliest?.role;
+      if (!role) continue;
+      const override = roles.find((item) => item.id === role.id);
+      if (override?.dates && !override.flexible) continue;
+      const effective = override?.dates ? { ...role, dates: override.dates } : role;
+      const extended = extendRoleStart(effective, months);
+      if (!extended) continue;
+      if (override) {
+        override.dates = extended.dates;
+        override.flexible = true;
+      } else {
+        roles.push({ id: role.id, dates: extended.dates, flexible: true });
+      }
+      break;
+    }
+  }
+  const padded = padTenure(roles, master, years, instructions, now);
   if (padded) {
     const entry = roles.find((item) => item.id === padded.id);
     if (entry) entry.dates = padded.dates;
@@ -632,9 +851,10 @@ export function parseInstructionFacts(text = '', master = {}, options = {}) {
 
 /** True when the custom instructions explicitly allow this kind of edit. */
 export function instructionChangeAllowed(text = '', role = {}, kind = '', value = '', master = {}) {
+  const resolver = kind === 'title' ? roleForTitleClause : roleForClause;
   const clauses = instructionClausesWithContinuations(text, master).filter((clause) => (
     master?.experience?.length
-      ? roleForClause(clause, master)?.id === role.id
+      ? resolver(clause, master)?.id === role.id
       : roleMentionedIn(clause, role)
   ));
   if (!clauses.length) return false;
@@ -646,6 +866,12 @@ export function instructionChangeAllowed(text = '', role = {}, kind = '', value 
       return /\b(?:company|employer|rename|replace|change|switch|correct)\b/i.test(clause)
         || new RegExp(`\\b(?:${[...roleAliasScores(role).keys()].map(escapeRegExp).join('|')})\\b[^.\\n]{0,30}?\\b(?:to|with|into|as|→|->)\\b`, 'i').test(clause);
     });
+  }
+  if (kind === 'title') {
+    const target = normalizeText(value);
+    if (!target || target.length < 2 || target.length > 80) return false;
+    return clauses.some((clause) => /\b(?:title|job\s+title|position\s+title)\b/i.test(clause)
+      || /\b(?:remove|drop|delete|strip|take\s+out|shorten|change|rename|update)\b/i.test(clause));
   }
   if (kind === 'dates') {
     return clauses.some((clause) => {
@@ -682,7 +908,12 @@ export function applyInstructionFacts(plan = {}, facts = {}, master = {}) {
   const experience = (plan.experience || []).map((entry) => {
     const override = (facts.roles || []).find((item) => item.id === entry.id);
     return override
-      ? { ...entry, ...(override.company ? { company: override.company } : {}), ...(override.dates ? { dates: override.dates } : {}) }
+      ? {
+        ...entry,
+        ...(override.company ? { company: override.company } : {}),
+        ...(override.title ? { title: override.title } : {}),
+        ...(override.dates ? { dates: override.dates } : {}),
+      }
       : entry;
   });
   // A saved or unusual plan may not carry every role; keep an override even
@@ -692,6 +923,7 @@ export function applyInstructionFacts(plan = {}, facts = {}, master = {}) {
       experience.push({
         id: override.id,
         ...(override.company ? { company: override.company } : {}),
+        ...(override.title ? { title: override.title } : {}),
         ...(override.dates ? { dates: override.dates } : {}),
       });
     }
@@ -703,6 +935,9 @@ export function applyInstructionFacts(plan = {}, facts = {}, master = {}) {
     if (!role) continue;
     if (override.company) {
       notes.push(`Custom instructions: renamed ${role.company || role.title} to ${override.company}.`);
+    }
+    if (override.title) {
+      notes.push(`Custom instructions: changed the ${role.title || override.id} title to ${override.title}.`);
     }
     if (override.dates) {
       notes.push(`Custom instructions: changed ${role.title || override.id} dates from ${role.dates || 'the master'} to ${override.dates}.`);

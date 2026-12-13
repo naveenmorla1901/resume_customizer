@@ -762,8 +762,10 @@ export function mirrorJobTitle(plan, master, jd) {
     .trim();
 
   const notes = [...(plan.notes || [])];
-  if (normalizeText(latest.title).toLowerCase() !== title.toLowerCase()) {
-    notes.push(`Opened the summary with the job title "${title}". Your latest role keeps its real title ("${latest.title}") so it matches employment verification.`);
+  const latestPlan = (plan.experience || []).find((role) => role.id === latest.id);
+  const latestTitle = normalizeText(latestPlan?.title || latest.title);
+  if (latestTitle.toLowerCase() !== title.toLowerCase()) {
+    notes.push(`Opened the summary with the job title "${title}". Your latest role keeps its title ("${latestTitle}").`);
   }
   // The summary sits under a plain SUMMARY heading; its opening words
   // already name the role, so no separate title line repeats it.

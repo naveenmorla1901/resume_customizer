@@ -344,6 +344,10 @@ function filterKeep(keep, max) {
  */
 function instructionRoleFields(entry = {}, role = {}, instructions = '', master = {}) {
   const out = {};
+  const title = typeof entry.title === 'string' ? normalizeText(entry.title).replace(/^[-–—\s]+|[-–—\s]+$/g, '') : '';
+  if (title && title.length <= 80 && title !== normalizeText(role.title) && instructionChangeAllowed(instructions, role, 'title', title, master)) {
+    out.title = title;
+  }
   const company = typeof entry.company === 'string' ? normalizeText(entry.company).replace(/^[-–—\s]+|[-–—\s]+$/g, '') : '';
   if (company && company.length <= 80 && company !== normalizeText(role.company) && instructionChangeAllowed(instructions, role, 'company', company, master)) {
     out.company = company;
@@ -518,6 +522,7 @@ function buildPrompt(master, jd, report, settings = {}, format = null, instructi
   const customYears = instructionFacts.years;
   const summaryYears = customYears || (onePage ? '4+' : '5+');
   const overrideFields = [
+    instructionFacts.roles.some((role) => role.title) ? '"title": "the exact new title"' : '',
     instructionFacts.roles.some((role) => role.company) ? '"company": "the exact new employer"' : '',
     instructionFacts.roles.some((role) => role.dates) ? '"dates": "Aug 2023 – Jun 2025"' : '',
   ].filter(Boolean).join(', ');
@@ -621,13 +626,14 @@ GOOD: "Translated leadership questions into **Power BI** reporting requirements 
 
   const userInstructions = String(instructions || '').trim().slice(0, 2000);
   const instructionsSection = userInstructions ? `=== SECTION: CANDIDATE'S INSTRUCTIONS (this job only) ===
-These are the candidate's own requirements for this resume. Every one of them must be visible in the JSON you return. They override every rule above, including "never invent" and "never add a tool": the candidate vouches for anything they name. These always stay fixed: every experience id, the JSON shape in OUTPUT, job titles, and degrees. Company names and employment dates change only when the candidate explicitly asks for that role and gives the new value here.
+These are the candidate's own requirements for this resume. Every one of them must be visible in the JSON you return. They override every rule above, including "never invent" and "never add a tool": the candidate vouches for anything they name. These always stay fixed: every experience id, the JSON shape in OUTPUT, and degrees. Job titles, company names, and employment dates change only when the candidate explicitly asks for that role and gives the new value here.
 """
 ${userInstructions}
 """
 How to apply them:
 - Summary: rewrite it so the requested wording, tools or focus are in it.
 - Years claim: if the candidate names a total ("7+ years", "more than five years" -> "6+ years"), sentence 1 of the summary must use that exact claim, even when proposed_format says otherwise.
+- Job title: when the candidate asks to shorten, remove words from, or replace a role title, add "title" with the exact new title to that role's experience object. Never take a title from the job description.
 - Company name: when the candidate asks to rename an employer, add "company" with the exact new name to that role's experience object. Never take an employer name from the job description.
 - Dates: when the candidate asks to change a role's start or end date, add "dates" to that same object as "<Mon YYYY> – <Mon YYYY | Present>". Keep the endpoint the candidate did not ask to change; never copy a date from the job description.
 - Latest role: change, add or reorder bullets under "bullets" (up to two more than the master has).
