@@ -580,7 +580,13 @@ export function tidySkillRows(skills = [], keywords = []) {
     const category = term?.category || Object.keys(ROW_FALLBACKS).find((name) => ROW_FALLBACKS[name][0] === row.label);
     const target = (ROW_FALLBACKS[category] || [])
       .map((label) => rows.find((other) => other !== row && other.label === label))
-      .find(Boolean) || (row.label !== 'Additional Skills' && rows.find((other) => other.label === 'Additional Skills'));
+      .find(Boolean) || (row.label !== 'Additional Skills' && rows.find((other) => other.label === 'Additional Skills'))
+      // "Additional Skills: FP&A" alone joins a row it fits: an unknown term is
+      // a business or domain term, never a database or a language.
+      || (row.label === 'Additional Skills' && (
+        ['Domain', 'Data & Analytics', 'Practices', 'BI & Visualization']
+          .map((label) => rows.find((other) => other !== row && other.label === label)).find(Boolean)
+        || rows.filter((other) => other !== row && !['Languages', 'Databases', 'Cloud'].includes(other.label)).at(-1)));
     if (!target) continue;
     // After the job's own terms, so trimming a long row does not lose it first.
     const at = target.items.findIndex((other) => !terms.some((t) => t.re.test(other)));

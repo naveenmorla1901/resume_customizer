@@ -495,7 +495,7 @@ const JOB_META_RE = /\b(?:hybrid|remote|on-?site|in[- ]office|full[- ]time|part[
 const US_PLACE_RE = /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,\s*(?:[A-Z]{2}|USA?|United States)\b/;
 // A chunk that starts with a verb ("Develop APIs") is a duty, and one that
 // ends with people ("Partner Engineers") is a team, not a tool.
-const DUTY_START_RE = /^(?:develop|build|design|create|manage|support|ensure|work|lead|drive|deliver|collaborate|partner|maintain|implement|perform|provide|use|apply|write|own|help|analy[sz]e|communicate|present|deploy|monitor|test|review|engineer|architect|operate|find|define|prepare|integrate|frame|influence|contribute|participate|mentor|coordinate|document|translate|identify|research|evaluate|improve|optimi[sz]e|automate|currently)\b/i;
+const DUTY_START_RE = /^(?:develop|build|design|create|manage|support|ensure|work|lead|drive|deliver|collaborate|partner|maintain|implement|perform|provide|use|apply|write|own|help|analy[sz]e|communicate|present|deploy|monitor|test|review|engineer|architect|operate|find|define|prepare|integrate|frame|influence|contribute|participate|mentor|coordinate|document|translate|identify|research|evaluate|improve|optimi[sz]e|automate|currently|adapt|prototype|collaborate|partner)(?:s|es|d|ed|ing)?\b/i;
 const PEOPLE_END_RE = /\b(?:engineers?|scientists?|analysts?|managers?|partners?|leaders?|leadership|stakeholders?|teams?|developers?|designers?|executives?|customers?|clients?|users?|members?|experts?|peers)$/i;
 // Workday/ATS sidebars and footers: "Posted Yesterday", "JR45011",
 // "49 Locations", "USA, CO, Boulder", bank disclaimers.
@@ -508,6 +508,12 @@ const SOFT_WORD_RE = /\b(?:skills?|entry|collaboration|communication|partnership
 // (vLLM, PySpark), a digit or symbol (C#, .NET, GPT-4).
 const TECH_SHAPE_RE = /[A-Z]{2,}|[a-z][A-Z]|\d|[#+]|\.[A-Za-z]/;
 // A line that lists tools gives single words like "Playwright" context.
+// "Nov 17, 2026", "12/01/2026": a posting date tag, not a tool.
+const DATE_LINE_RE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/i;
+// "Partner with Product, Solutions, Technology, Legal…" lists teams, and a
+// single department word is never a skill.
+const TEAM_LIST_START_RE = /^(?:partner|collaborate|work|engage|liaise|coordinate)s?\b/i;
+const DEPARTMENT_RE = /^(?:products?|solutions?|technology|technologies|operations|compliance|legal|sales|marketing|finance|security|risk|strategy|engineering|research|design|business|support|growth|data|hr|it|other)$/i;
 const TOOL_CONTEXT_RE = /\b(?:tools?|platforms?|frameworks?|technolog(?:y|ies)|libraries|stack|such\s+as|e\.g\.?|like|including|experience\s+with|familiarity\s+with|knowledge\s+of|proficien\w+\s+(?:in|with))\b/i;
 
 export function extractUnknownTerms(jd = '', resumeText = '') {
@@ -516,11 +522,15 @@ export function extractUnknownTerms(jd = '', resumeText = '') {
   const candidates = [];
   for (const line of lines) {
     const clean = line.replace(/^[-•*]\s*/, '');
-    if (JOB_META_RE.test(clean) || US_PLACE_RE.test(clean) || PAGE_META_LINE_RE.test(clean)) continue;
+    if (JOB_META_RE.test(clean) || US_PLACE_RE.test(clean) || PAGE_META_LINE_RE.test(clean) || DATE_LINE_RE.test(clean)) continue;
+    if (TEAM_LIST_START_RE.test(clean)) continue;
     const chunks = clean.split(/[,;|]/);
     // "- Partnership", "- Flex", "- Boston": a one-item bullet is a sidebar
     // tag, not a tool list, unless the item itself looks like a tool.
-    const listContext = chunks.length >= 2 && TOOL_CONTEXT_RE.test(clean);
+    // The cue must lead or close the list ("Tools: A, B", "A, B, and other
+    // technologies"); "Technology" as one of the items does not make a list.
+    const listContext = chunks.length >= 2
+      && (TOOL_CONTEXT_RE.test(chunks[0]) || TOOL_CONTEXT_RE.test(chunks[chunks.length - 1]));
     // "Machine Learning Engineer, Platform" is a related-jobs link; its other
     // pieces ("Platform") are team names, not tools.
     if (!listContext && ROLE_WORD_RE.test(clean)) continue;
@@ -537,6 +547,10 @@ export function extractUnknownTerms(jd = '', resumeText = '') {
       if (DUTY_START_RE.test(value) || PEOPLE_END_RE.test(value)) continue;
       if (ROLE_WORD_RE.test(value) || SOFT_WORD_RE.test(value)) continue;
       if (!TECH_SHAPE_RE.test(value) && !listContext) continue;
+      if (DEPARTMENT_RE.test(value)) continue;
+      // "- DPR Construction": a one-item tag is a tool only when every word
+      // looks like one ("AWS SageMaker"), not a company or team name.
+      if (chunks.length === 1 && !value.split(/\s+/).every((word) => TECH_SHAPE_RE.test(word))) continue;
       // Sentence fragments ("Help partner engineers solve problems in Studio")
       // are not names; a tool name is at most three capitalized words.
       const words = value.split(/\s+/);

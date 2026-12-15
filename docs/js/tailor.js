@@ -6,6 +6,7 @@ import { isMethodTerm, isWeavable, responsibilityBullets, skillBullets, weavePro
 import { isVanityBullet } from './polish.js';
 import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, skillSeparator, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
+import { targetCompanyNames } from './company-guard.js';
 
 const TERM_BY_NAME = new Map(TAXONOMY.map((t) => [t.name.toLowerCase(), t]));
 
@@ -708,6 +709,9 @@ export function plainRoleTitle(postedTitle = '', jd = '') {
 
   if (/\banalyst\b/i.test(title)) return 'Data Analyst';
   if (/\bscientist\b/i.test(title)) return 'Data Scientist';
+  // A BI developer builds reports and models, not pipelines: "Data Engineer"
+  // names a different job. The plain BI role name is itself a common title.
+  if (/\b(?:bi|business intelligence|power bi|tableau|reporting)\s+(?:developer|engineer)\b/i.test(title)) return 'Business Intelligence Developer';
   if (DATA_ENG_TITLE_RE.test(title) && !ML_TITLE_RE.test(title) && !AI_TITLE_RE.test(title)) return 'Data Engineer';
   // Engineers, developers, researchers and titles with no clear noun.
   const ai = AI_TITLE_RE.test(title);
@@ -963,6 +967,9 @@ function toolLikeTerms(jd, resumeText) {
 }
 
 const MAX_ADDED_KEYWORDS = 14;
+// Additional Skills is a short list of the job's extra tools, not a dump of
+// every term the posting names.
+const MAX_ADDITIONAL_ADDED = 5;
 const MAX_SUMMARY_KEYWORDS = 4;
 const MAX_UNSHOWN_TERMS = 3;
 
@@ -1026,11 +1033,18 @@ export function addJdKeywords(plan, master, jd) {
   const missing = (report.missing || []).filter((keyword) => keyword.score !== false);
   const missingNames = new Set(missing.map((keyword) => keyword.name.toLowerCase()));
   const genericTerms = new Set(focusTermsFromJd(jd, report.unsupportedFocus || []));
+  // "DPR Construction", "Qualcomm AI Hub": the hiring company and its
+  // products are never the candidate's skills.
+  const companyWords = targetCompanyNames(jd, master)
+    .flatMap((name) => name.toLowerCase().split(/\s+/))
+    .filter((word) => word.length >= 2);
+  const namesCompany = (term) => term.toLowerCase().split(/\s+/).some((word) => companyWords.includes(word));
   const focusTerms = unique([
     ...genericTerms,
     ...toolLikeTerms(jd, report.resumeText),
   ]).filter((term, index, all) => (
-    !missingNames.has(term.toLowerCase())
+    !namesCompany(term)
+    && !missingNames.has(term.toLowerCase())
     && !resumeText.includes(term.toLowerCase())
     && all.findIndex((other) => other.toLowerCase() === term.toLowerCase()) === index
   ));
@@ -1062,6 +1076,7 @@ export function addJdKeywords(plan, master, jd) {
     if (!additions.has(targetLabel)) additions.set(targetLabel, []);
     const list = additions.get(targetLabel);
     if (list.some((item) => item.toLowerCase() === name.toLowerCase())) return;
+    if (targetLabel === ADDITIONAL_GROUP && list.length >= MAX_ADDITIONAL_ADDED) return;
     list.push(name);
     added.push(name);
   };
@@ -1131,7 +1146,8 @@ export function addJdKeywords(plan, master, jd) {
       if (term) return !isMethodTerm(term) && !/^(?:Practices|Domain|Statistics)$/.test(term.category);
       return !genericTerms.has(name);
     })
-    .filter((name) => backed(name) && !/^(?:html|css|git|github)$/i.test(name))
+    // "Big Data" and "Data Governance" are fields, not tools to be hands-on with.
+    .filter((name) => backed(name) && !/^(?:html|css|git|github|big data|data(?:\s+[a-z&]+){1,2})$/i.test(name))
     .slice(0, MAX_SUMMARY_KEYWORDS + MAX_UNSHOWN_TERMS)
     // Tool names keep their casing; generic JD phrases such as "Cooling" read
     // better in lower case inside a sentence. Acronyms stay upper case.

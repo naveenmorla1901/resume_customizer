@@ -125,8 +125,22 @@ function foreignWork(text, roleText) {
 
 const SERVICE_LANGUAGES = [/(?<!\w)C\+\+/, /\bGo(?:lang)?\b/, /\bJava\b/, /(?<!\w)C#/, /\bRust\b/, /\bScala\b/, /\bKotlin\b/];
 
+// Posting wording that reads as copied when it shows up as past work: a menu
+// of alternatives ("machine learning or deep learning models"), the hiring
+// team's scale and surfaces ("at internet scale", "across key surfaces"), a
+// lead role's duties ("mentoring engineers", "technical design reviews"), a
+// helper's verbs ("Assisted in", "Supported the creation of"), and a generic
+// line that ends on "in production environments" with nothing of its own.
+const POSTING_COPY_RE = /\s(?:or|and\/or)\s|\bmentor\w*|\bcoach(?:ed|ing)?\b|\bdesign\s+reviews?\b|\btechnical\s+(?:leadership|direction)\b|\bat\s+(?:internet|massive|global|web|planet|meta|google)\s+scale\b|\b(?:key|product|user)\s+surfaces\b|\benabling\s+(?:\w+\s+)?(?:engineers|developers|scientists|researchers)\b|^(?:assist\w*|help(?:s|ed|ing)?|support(?:s|ed|ing)?|contribut\w*|participat\w*)\b|\bin\s+production\s+environments?\.?$/i;
+
+/** Does this bullet read as the posting's own wording? */
+export function soundsLikePosting(text = '') {
+  const plain = String(text).replace(/\*\*/g, '').trim();
+  return JOB_AD_RE.test(plain) || POSTING_COPY_RE.test(plain);
+}
+
 function usableLine(line) {
-  return !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
+  return !POSTING_COPY_RE.test(line) && !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
     && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line) && !CHOICE_RE.test(line) && !JOB_AD_RE.test(line);
 }
 
@@ -202,7 +216,7 @@ const SCALE_NUMBER_RE = /(?<![A-Za-z0-9-])\d[\d,.]*\s*(?:%|\+|k\b|m\b|x\b)?/i;
  */
 export function trustworthyJdBullet(bullet, { evidence = '', roleBullets = [], roleEvidence = '' } = {}) {
   const text = String(bullet || '').replace(/\*\*/g, '');
-  if (JOB_AD_RE.test(text) || SCALE_NUMBER_RE.test(text)) return false;
+  if (soundsLikePosting(text) || SCALE_NUMBER_RE.test(text)) return false;
   if (roleBullets.length && foreignWork(text, roleBullets.join(' '))) return false;
   if (SERVICE_LANGUAGES.filter((language) => language.test(text)).length >= 2) return false;
   const roleClouds = cloudsIn(roleBullets.join(' '));
@@ -340,8 +354,12 @@ const SKILL_TEMPLATES = {
     || `Wrote internal automation and integration tools in ${list} to support Python services and data workflows`,
   'API frameworks': (list) => `Built REST APIs and backend services with ${list} that served model outputs to internal applications`,
   'Web languages': (list) => `Built web front ends in ${list} for internal analytics and model-review tools used by business teams`,
-  'Data processing': (list) => `Built batch and streaming data pipelines with ${list} that prepared features for analytics and machine learning`,
-  'Query languages': (list) => `Wrote ${list} queries to prepare and validate reporting data behind dashboards and forecasting models`,
+  // "streaming" only when a streaming tool is named: "streaming pipelines
+  // with NumPy" claims what NumPy does not do.
+  'Data processing': (list) => `Built ${/kafka|flink|kinesis|pub\/sub|spark streaming|beam/i.test(list) ? 'batch and streaming' : 'batch'} data pipelines with ${list} that prepared features for analytics and machine learning`,
+  // No 'Query languages' bullet: "Wrote SQL queries to prepare and validate
+  // reporting data …" was the same filler line on every resume. SQL joins a
+  // data pipeline bullet's tool list instead, and Skills carries it.
   'Data warehouse': (list) => `Modeled reporting tables in ${list} to prepare and validate data for dashboards and machine learning`,
   'Statistical computing': (list) => `Ran statistical analysis and forecasting in ${list} to validate model results`,
   'LLM & GenAI': (list) => `Built LLM application features using ${list}, from prompt design and retrieval to output evaluation`,
@@ -543,8 +561,13 @@ export function isWeavable(keyword) {
 const SERVER_FRAMEWORK_RE = /(?<![a-z0-9])(?:fastapi|flask|django|spring boot|express(?:\.js)?|node\.js|asp\.net|\.net)(?![a-z0-9])/i;
 
 /** Would `name` put a second server framework into this bullet? */
+// "sentiment analysis with PyTorch and TensorFlow": one model is built with
+// one deep learning framework, so a second one reads as keyword stuffing.
+const DL_FRAMEWORK_RE = /(?<![a-z0-9])(?:pytorch|tensorflow|jax)(?![a-z0-9])/i;
+
 function rivals(name, plain) {
-  return SERVER_FRAMEWORK_RE.test(name) && SERVER_FRAMEWORK_RE.test(plain);
+  return (SERVER_FRAMEWORK_RE.test(name) && SERVER_FRAMEWORK_RE.test(plain))
+    || (DL_FRAMEWORK_RE.test(name) && DL_FRAMEWORK_RE.test(plain));
 }
 
 /** The job's tools grouped by the kind of work they fit, most important first. */
@@ -569,7 +592,28 @@ const TOOL_ITEM = String.raw`(?:\*\*)?(?:[A-Z][A-Za-z0-9.+#/-]*|dbt|n8n|gRPC|sci
 // tool list, so a lower-case noun right after it does not count.
 const LIST_END = String.raw`(?=[,.;]|\s+(?:to|for|in|on|into|across|that|which|from|over|by|at|so)\b|\s+[a-z]+ing\b|$)`;
 const TOOL_LIST_RE = new RegExp(String.raw`\b(using|with|leveraging|via)\s+(${TOOL_ITEM}(?:(?:,\s+|,?\s+and\s+)${TOOL_ITEM})*)${LIST_END}`);
+// "with Recorder, Admin, and Projector roles" is capitalized but names no
+// tool: a list counts only when one of its items is a known tool.
+function toolListIn(text) {
+  const list = TOOL_LIST_RE.exec(text);
+  if (!list) return null;
+  const items = list[2].replace(/\*\*/g, '').split(/,\s+(?:and\s+)?|,?\s+and\s+/).filter(Boolean);
+  return items.some((item) => TERMS.some((term) => countTerm(item, term) > 0)) ? list : null;
+}
 const MAX_WOVEN_LENGTH = 290;
+// "using Azure Functions, Python, Hadoop, Kafka, and NumPy" is a keyword list,
+// not how the work was built: a bullet names at most four tools in one list.
+const MAX_LIST_TOOLS = 4;
+
+function listTooLong(text) {
+  const list = toolListIn(text);
+  return Boolean(list) && list[2].split(/,\s+(?:and\s+)?|,?\s+and\s+/).filter(Boolean).length > MAX_LIST_TOOLS;
+}
+
+function wovenFits(bullet, names, options) {
+  const woven = weaveInto(bullet, names, options);
+  return plainLength(woven) <= MAX_WOVEN_LENGTH && !listTooLong(woven);
+}
 
 function plainLength(text) {
   return String(text).replace(/\*\*/g, '').length;
@@ -653,7 +697,7 @@ function weaveInto(bullet, allNames, { fit = /$^/, category = '' } = {}) {
   if (category === 'DevOps & MLOps' && CICD_SUBJECT_RE.test(bullet) && !/\bwith\b/.test(bullet)) {
     return bullet.replace(CICD_SUBJECT_RE, (subject) => `${subject} with ${joinList(bold)}`);
   }
-  const list = TOOL_LIST_RE.exec(bullet);
+  const list = toolListIn(bullet);
   if (list) {
     // A list that ends the bullet keeps its full stop after the new tools:
     // "using Azure Functions, Python, and SQL." not "Python., and SQL".
@@ -754,11 +798,11 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
     const names = group.map((keyword) => DISPLAY_NAMES[keyword.name.toLowerCase()] || keyword.name);
     const fit = WEAVE_FIT[category];
     // A long bullet takes fewer tools rather than none.
-    const room = out.some((bullet) => kindsFit(group, bullet) && plainLength(weaveInto(bullet, names, { fit, category })) <= MAX_WOVEN_LENGTH);
+    const room = out.some((bullet) => kindsFit(group, bullet) && wovenFits(bullet, names, { fit, category }));
     if (!room && group.length > 1) {
       group.pop();
       names.pop();
-      if (!out.some((bullet) => kindsFit(group, bullet) && plainLength(weaveInto(bullet, names, { fit, category })) <= MAX_WOVEN_LENGTH) && group.length > 1) {
+      if (!out.some((bullet) => kindsFit(group, bullet) && wovenFits(bullet, names, { fit, category })) && group.length > 1) {
         group.pop();
         names.pop();
       }
@@ -771,7 +815,7 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
       const plain = bullet.replace(/\*\*/g, '');
       if ((woven.includes(index) && !retried) || !kinds.every((kind) => fitsWork(kind, plain))) return;
       if (names.some((name) => rivals(name, plain))) return;
-      if (plainLength(weave(bullet)) > MAX_WOVEN_LENGTH) return;
+      if (!wovenFits(bullet, names, { fit, category })) return;
       // Only a bullet whose subject is this kind of work, or that already
       // lists its tools, takes the skill. Tacked onto the end of another
       // bullet ("…across all production environments, using PyTorch") it
@@ -779,7 +823,7 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
       const named = (category === 'BI & Visualization' && BI_NAME_RE.test(bullet))
         || (category === 'DevOps & MLOps' && CICD_SUBJECT_RE.test(bullet));
       const subject = named || fittingSubject(bullet, fit) ? 4 : 0;
-      const list = TOOL_LIST_RE.test(bullet) ? 3 : 0;
+      const list = toolListIn(bullet) ? 3 : 0;
       if (!subject && !list) return;
       // A dashboard tool joins only a bullet about dashboards or reports, not
       // the build tools of one that mentions "reporting" in passing
@@ -806,7 +850,7 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
   // reporting warehouse, optimizing …".
   if (warehouse) {
     const name = warehouse[0].name;
-    const at = out.findIndex((bullet) => TOOL_LIST_RE.test(bullet) && /\bdata\s+pipelines?\b|\betl\b/i.test(bullet.replace(/\*\*/g, ''))
+    const at = out.findIndex((bullet) => toolListIn(bullet) && /\bdata\s+pipelines?\b|\betl\b/i.test(bullet.replace(/\*\*/g, ''))
       && fitsWork('Data warehouse', bullet.replace(/\*\*/g, ''))
       && plainLength(bullet) + name.length + 32 <= MAX_WOVEN_LENGTH + 20);
     if (at >= 0) {
@@ -869,7 +913,7 @@ export function weaveProjects(projects = [], keywords = [], { perBullet = 2, lim
         if (category === 'BI & Visualization' && !BI_NAME_RE.test(bullet) && !DASHBOARD_LEAD_RE.test(plain)) return;
         // Earlier projects and bullets are read first; a tool list or a
         // fitting subject reads better than a tool added at the end.
-        const score = 20 - p * 4 - b + (TOOL_LIST_RE.test(bullet) ? 3 : 0) + (fittingSubject(bullet, fit) ? 2 : 0) - (tacked ? 5 : 0);
+        const score = 20 - p * 4 - b + (toolListIn(bullet) ? 3 : 0) + (fittingSubject(bullet, fit) ? 2 : 0) - (tacked ? 5 : 0);
         if (!best || score > best.score) best = { p, b, next, names, fresh, score };
       });
     });

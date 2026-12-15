@@ -10,6 +10,7 @@
  *  - vanity numbers ("3 GitHub stars and 1 fork"), which draw the eye to how
  *    small they are.
  */
+import { soundsLikePosting } from './jd-bullets.js';
 
 // "50,000+ active cases", "15+ leadership stakeholders": a counted scale.
 // Percentages, money, and plain numbers are results of one bullet and stay.
@@ -146,22 +147,82 @@ export function tidySummary(summary = '') {
     .replace(/\bArtificial Intelligence and Machine Learning\b/g, 'AI and Machine Learning');
 }
 
+/**
+ * "real time analytics" and "real-time analytics" on one page read as two
+ * terms: a compound before a noun is hyphenated everywhere.
+ */
+export function hyphenateRealTime(text = '') {
+  return String(text || '').replace(/\b([Rr])eal\s+time(?=(?:\*\*)?\s+(?:\*\*)?[A-Za-z])/g, '$1eal-time');
+}
+
+/**
+ * Bullets a writer (rule-based or DeepSeek) took from the posting's wording:
+ * "models or deep learning models", "mentoring engineers", "Assisted in …".
+ * The master's own bullets always stay, and a role keeps at least three.
+ */
+function dropPostingCopy(bullets = [], masterBullets = []) {
+  const own = new Set(masterBullets.map(plain));
+  let room = bullets.length - 3;
+  let dropped = 0;
+  const out = bullets.filter((bullet) => {
+    if (room <= 0 || own.has(plain(bullet)) || !soundsLikePosting(bullet)) return true;
+    room -= 1;
+    dropped += 1;
+    return false;
+  });
+  return { bullets: out, dropped };
+}
+
+/**
+ * "Engineered high performance FastAPI …" opening two roles reads as one
+ * bullet pasted twice: the later role's bullet gets another verb.
+ */
+function varyAcrossRoles(roles = []) {
+  const openings = new Set();
+  let changed = 0;
+  const key = (bullet) => plain(bullet).toLowerCase().split(/\s+/).slice(0, 3).join(' ');
+  const out = roles.map((role) => {
+    const bullets = role.bullets || [];
+    const used = new Set(bullets.map(openingVerb));
+    const next = bullets.map((bullet) => {
+      if (!openings.has(key(bullet))) return bullet;
+      const swap = (VERB_ALTERNATIVES[openingVerb(bullet)] || []).find((option) => !used.has(option.toLowerCase().split(' ')[0]));
+      if (!swap) return bullet;
+      used.add(swap.toLowerCase().split(' ')[0]);
+      changed += 1;
+      return String(bullet).replace(FIRST_WORD_RE, (match, bold = '') => `${bold}${swap}`);
+    });
+    // Added after the role, so only a later role changes.
+    next.forEach((bullet) => openings.add(key(bullet)));
+    return { ...role, bullets: next };
+  });
+  return { roles: out, changed };
+}
+
 export function polishPlan(plan = {}, master = {}) {
   let scales = 0;
   let verbs = 0;
-  const experience = (plan.experience || []).map((role) => {
-    const numbers = dropRepeatedScales(role.bullets || []);
+  let copied = 0;
+  const perRole = (plan.experience || []).map((role) => {
+    const source = (master.experience || []).find((entry) => entry.id === role.id);
+    const kept = dropPostingCopy((role.bullets || []).map(hyphenateRealTime), (source?.bullets || []).map(hyphenateRealTime));
+    copied += kept.dropped;
+    const numbers = dropRepeatedScales(kept.bullets);
     const varied = varyOpeningVerbs(numbers.bullets);
     scales += numbers.changed;
     verbs += varied.changed;
     return { ...role, bullets: varied.bullets };
   });
+  const across = varyAcrossRoles(perRole);
+  const experience = across.roles;
+  verbs += across.changed;
   const projects = (plan.projects || []).map((selected) => {
     const source = (master.projects || []).find((project) => project.id === selected.id);
-    return { ...selected, bullets: tidyProjectBullets(selected.bullets || [], source?.bullets || []) };
+    return { ...selected, bullets: tidyProjectBullets((selected.bullets || []).map(hyphenateRealTime), (source?.bullets || []).map(hyphenateRealTime)) };
   });
   const notes = [...(plan.notes || [])];
+  if (copied) notes.push(`Dropped ${copied} job-led bullet${copied === 1 ? '' : 's'} that repeated the posting's own wording.`);
   if (scales) notes.push(`Removed ${scales} repeated number${scales === 1 ? '' : 's'} within a role, so each scale figure appears once.`);
-  if (verbs) notes.push(`Changed ${verbs} repeated opening verb${verbs === 1 ? '' : 's'} within a role.`);
-  return { ...plan, summary: tidySummary(plan.summary), experience, projects, notes };
+  if (verbs) notes.push(`Changed ${verbs} repeated opening verb${verbs === 1 ? '' : 's'}.`);
+  return { ...plan, summary: hyphenateRealTime(tidySummary(plan.summary)), experience, projects, notes };
 }
