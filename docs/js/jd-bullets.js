@@ -111,7 +111,7 @@ const CHOICE_RE = /^[a-z-]+\s+or\s+[a-z-]+\b|\bsuch\s+as\b[^.]*\bor\b|\S:\s/i;
 // Job-ad voice a recruiter recognises as copied from the posting: "not just
 // scripts & one-off experiments", "with mentorship from experienced
 // engineers", "new …, as well as optimizing existing …".
-const JOB_AD_RE = /\bnot\s+(?:just|only|merely)\b|\bas\s+well\s+as\b|\bmentorship\b|\b(?:under|with)\s+(?:the\s+)?(?:guidance|supervision)\b|\bexperienced\s+(?:engineers?|scientists?|team)|&|\bone-off\b|\bwhen\s+needed\b|\bfrom\s+day\s+one\b|\bworld-class\b|\bcutting-edge\b|\bstate-of-the-art\b|\bpartnered\s+directly\s+with\b|\binternal\s+stakeholders\b|\bdirector\s+of\b|\bcompliance\s+with\b|\bdomain\s+experts\b/i;
+const JOB_AD_RE = /\bnot\s+(?:just|only|merely)\b|\bas\s+well\s+as\b|\bmentorship\b|\b(?:under|with)\s+(?:the\s+)?(?:guidance|supervision)\b|\bexperienced\s+(?:engineers?|scientists?|team)|(?<![A-Z])&(?![A-Z])|\bone-off\b|\bwhen\s+needed\b|\bfrom\s+day\s+one\b|\bworld-class\b|\bcutting-edge\b|\bstate-of-the-art\b|\bpartnered\s+directly\s+with\b|\binternal\s+stakeholders\b|\bdirector\s+of\b|\bcompliance\s+with\b|\bdomain\s+experts\b/i;
 
 // Work that belongs to another kind of employer. The latest role may claim the
 // job's tools, but "GPU inference on the factory floor" at a law firm is wrong
@@ -133,14 +133,32 @@ const SERVICE_LANGUAGES = [/(?<!\w)C\+\+/, /\bGo(?:lang)?\b/, /\bJava\b/, /(?<!\
 // line that ends on "in production environments" with nothing of its own.
 const POSTING_COPY_RE = /\s(?:or|and\/or)\s|\bmentor\w*|\bcoach(?:ed|ing)?\b|\bdesign\s+reviews?\b|\btechnical\s+(?:leadership|direction)\b|\bat\s+(?:internet|massive|global|web|planet|meta|google)\s+scale\b|\b(?:key|product|user)\s+surfaces\b|\benabling\s+(?:\w+\s+)?(?:engineers|developers|scientists|researchers)\b|^(?:assist\w*|help(?:s|ed|ing)?|support(?:s|ed|ing)?|contribut\w*|participat\w*)\b|\bin\s+production\s+environments?\.?$/i;
 
+// The posting's sentence shapes: a run of verbs ("Architected, developed,
+// and maintained …"), a list of three plural nouns with nothing of its own
+// ("dashboards, reports, scorecards, and other …"), and its stock phrases
+// ("new AI capabilities", "key KPIs", "cloud-native architectures",
+// "speech-analytics-style", "simulation-adjacent").
+const PLURAL_ITEM = String.raw`[a-z][a-z-]*(?:\s+[a-z][a-z-]*)?s`;
+const POSTING_SHAPE_RE = new RegExp([
+  String.raw`^[A-Za-z]+,\s+[a-z]+,\s+(?:and\s+)?[a-z]+\b`,
+  String.raw`^[A-Za-z]+,\s+[a-z]+,?\s+and\s+[a-z]+(?:ed|e|d)\b`,
+  String.raw`\b${PLURAL_ITEM},\s+${PLURAL_ITEM},\s+(?:and\s+)?(?:other\s+)?[A-Za-z][\w-]*(?:\s+[a-z][\w-]*){0,2}s\b`,
+  String.raw`\band\s+other\s+[a-z]`,
+  String.raw`\bmultiple\s+(?:large\s+language\s+models|llms?|models|ai\s+models)\b|\badvanced\s+ai\b`,
+  String.raw`\b(?:new\s+)?ai\s+capabilities\b|\b(?:enhance|expand|improve)\w*\s+(?:[a-z-]+\s+){0,3}capabilities\b`,
+  String.raw`\bas\s+they\s+evolve\b|\bstay\s+fast\b|\bkey\s+kpis\b|\bbusiness\s+value\b`,
+  String.raw`\bcloud-native\s+architectures?\b|\bproduction\s+solutions\b|\bmeasurable\s+quality\b|\boperational\s+practices\b|\bpractical\s+uses\b`,
+  String.raw`\b(?:search|user|customer)\s+experiences\b|[a-z]-(?:style|adjacent)\b`,
+].join('|'), 'i');
+
 /** Does this bullet read as the posting's own wording? */
 export function soundsLikePosting(text = '') {
   const plain = String(text).replace(/\*\*/g, '').trim();
-  return JOB_AD_RE.test(plain) || POSTING_COPY_RE.test(plain);
+  return JOB_AD_RE.test(plain) || POSTING_COPY_RE.test(plain) || POSTING_SHAPE_RE.test(plain);
 }
 
 function usableLine(line) {
-  return !POSTING_COPY_RE.test(line) && !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
+  return !POSTING_COPY_RE.test(line) && !POSTING_SHAPE_RE.test(line) && !TRAIT_RE.test(line) && !NOT_WORK_RE.test(line) && !DANGLING_RE.test(line) && !QUOTE_RE.test(line)
     && !REQUIREMENT_START_RE.test(line) && !DASH_ASIDE_RE.test(line) && !CHOICE_RE.test(line) && !JOB_AD_RE.test(line);
 }
 
@@ -432,7 +450,9 @@ const WEAVE_FIT = {
   // Functions, Python, and C++" misstates how the work was built. They get a
   // bullet of their own (skillBullets), Skills, and the summary.
   // Web API frameworks (Flask, Django, Spring Boot, .NET) with APIs and services.
-  'API frameworks': /\b(?:apis?|endpoints?|services?|microservices?|back[\s-]?end|applications?)\b/i,
+  // "a containerized application" is not an API: "Docker and gRPC" there
+  // reads as stuffing, so only APIs and services take these.
+  'API frameworks': /\b(?:apis?|endpoints?|services?|microservices?|back[\s-]?end)\b/i,
   // Spark, Kafka, Airflow, Pandas: data movement and processing work.
   'Data processing': /\b(?:data\s+pipelines?|pipelines?|etl|elt|preprocessing|data\s+processing|ingest\w*|big\s+data|batch|stream\w*|feature\s+engineering|data\s+wrangling|rows|datasets?)\b/i,
   'LLM & GenAI': /\b(?:llms?|genai|rag|agents?|prompt\w*|sentiment|nlp|language|ai)\b/i,
@@ -452,6 +472,14 @@ const WEAVE_FIT = {
   'Web languages': /\b(?:front[\s-]?end|frontend|ui|user\s+interfaces?|interfaces?|web\s+(?:apps?|applications?|pages?)|websites?|react|browser)\b/i,
   'BI & Visualization': /\b(?:dashboards?|reports?|reporting|kpis?|visuali\w*|power\s+bi|tableau)\b/i,
   'Statistics': /\b(?:forecast\w*|statistic\w*|a\/b|experiment\w*|hypothes\w*|models?)\b/i,
+  // ONNX and TensorRT speed up inference; a forecasting or case model has none.
+  'Model serving': /\b(?:inference|serving|latency|throughput|quantiz\w*|model\s+endpoints?)\b/i,
+  // SHAP explains a model's drivers; it does not deploy one.
+  'Model explainability': /\b(?:explain\w*|interpret\w*|feature\s+importance|drivers?)\b/i,
+  // Matplotlib and Plotly draw charts in Python, not Power BI dashboards.
+  'Python plotting': /\b(?:visuali[sz]\w*|plots?|charts?|eda|exploratory|notebooks?)\b/i,
+  // Hugging Face is for language and text models, not forecasting.
+  'NLP libraries': /\b(?:nlp|language|llms?|sentiment|text|transformers?|embeddings?|classif\w*)\b/i,
   // 'Data & Analytics' (Big Data, Data Science) names a whole field, not
   // something a bullet was built with; the summary names those.
 };
@@ -494,9 +522,19 @@ const WEAVE_CATEGORY = {
   dask: 'Data processing',
   kafka: 'Data processing',
   airflow: 'Data processing',
-  plotly: 'BI & Visualization',
-  matplotlib: 'BI & Visualization',
-  seaborn: 'BI & Visualization',
+  plotly: 'Python plotting',
+  matplotlib: 'Python plotting',
+  seaborn: 'Python plotting',
+  // Alteryx prepares data; it does not draw "Power BI and Alteryx dashboards".
+  alteryx: 'Data processing',
+  onnx: 'Model serving',
+  tensorrt: 'Model serving',
+  'nvidia triton': 'Model serving',
+  torchserve: 'Model serving',
+  vllm: 'Model serving',
+  shap: 'Model explainability',
+  lime: 'Model explainability',
+  'hugging face': 'NLP libraries',
   streamlit: 'BI & Visualization',
   dash: 'BI & Visualization',
   dbt: 'Data processing',
@@ -639,6 +677,18 @@ const CONTAINER_RE = /\b(?:containeri[sz]ed|dockeri[sz]ed|docker|kubernetes)\b/i
 const OTHER_STORE_RE = /\b(?:sqlite|chromadb|postgres\w*|mysql|mongodb|redis)\b/i;
 const CICD_PIPELINE_RE = /\b(?:ci\/cd|deployment|release)\s+pipelines?\b/gi;
 
+// Kafka, Flink, Spark, Scala, and Databricks are for data at scale: a Gmail
+// alert pipeline or "closed bars into SQLite" never ran on them. They join
+// only a bullet that says the data was large, streamed, or distributed.
+const BIG_DATA_TOOL_RE = /^(?:kafka|flink|scala|pyspark|spark|databricks|hadoop|hive|apache\s+beam|dask|trino|google\s+dataflow|dataproc|aws\s+glue|delta\s+lake|apache\s+iceberg)$/i;
+const SCALE_CUE_RE = /\b(?:large[\s-]scale|at\s+scale|distributed|big\s+data|stream\w*|real-time|batch|millions?|billions?|terabytes?|petabytes?|clusters?|high[\s-]volume|\d[\d,]*\+?\s*(?:k|m)?\s*(?:rows|records|events))\b/i;
+
+/** Does this tool fit the work the bullet describes? */
+function toolFits(name, plain) {
+  if (BIG_DATA_TOOL_RE.test(name) && (!SCALE_CUE_RE.test(plain) || /\bsqlite\b/i.test(plain))) return false;
+  return true;
+}
+
 function fitsWork(category, plain) {
   // "Designed a normalized data model … using SQLModel and Hugging Face": a
   // database schema is not model training.
@@ -655,6 +705,8 @@ function fitsWork(category, plain) {
 // "documents stored in ChromaDB and MongoDB", "LLM refinement through LangChain".
 const STORE_RE = new RegExp(String.raw`\bstored\s+in\s+(${TOOL_ITEM})(?=[.,;]|$)`);
 // "Power BI dashboards" takes a second tool by name: "Power BI and Looker dashboards".
+// Only a dashboard product does: never "Power BI and Streamlit dashboards".
+const DASHBOARD_TOOL_RE = /^(?:power\s+bi|tableau|looker(?:\s+studio)?|qlik(?:\s+sense)?|amazon\s+quicksight|quicksight|superset|apache\s+superset|metabase|sisense|domo|microstrategy|ssrs)$/i;
 const BI_NAME_RE = /(\*\*)?(Power BI|Tableau)(\*\*)?(?=\s+(?:dashboards?|reports?)\b)/;
 // "CI/CD pipelines" takes its tools right after: "CI/CD pipelines with Docker".
 const CICD_SUBJECT_RE = /(?:\*\*)?CI\/CD(?:\*\*)?(?:\s+deployment)?(?:\*\*)?\s+pipelines(?:\*\*)?/;
@@ -688,7 +740,7 @@ function weaveInto(bullet, allNames, { fit = /$^/, category = '' } = {}) {
   if (category === 'LLM & GenAI' && LLM_STEP_RE.test(bullet)) {
     return bullet.replace(LLM_STEP_RE, (step) => `${step} through ${joinList(bold)}`);
   }
-  const bi = category === 'BI & Visualization' && BI_NAME_RE.exec(bullet);
+  const bi = category === 'BI & Visualization' && names.every((name) => DASHBOARD_TOOL_RE.test(name)) && BI_NAME_RE.exec(bullet);
   if (bi) {
     // "**Power BI dashboards**" is one bold phrase, so the new name stays plain in it.
     const whole = bi[1] && !bi[3];
@@ -725,7 +777,7 @@ export function isMethodTerm(keyword = {}) {
 
 function kindsFit(group, bullet) {
   const plain = bullet.replace(/\*\*/g, '');
-  return group.every((keyword) => fitsWork(weaveCategory(keyword), plain) && !rivals(keyword.name, plain));
+  return group.every((keyword) => fitsWork(weaveCategory(keyword), plain) && toolFits(keyword.name, plain) && !rivals(keyword.name, plain));
 }
 
 const DASHBOARD_LEAD_RE = /^[^,.;]{0,70}\bdashboards?\b/i;
@@ -814,13 +866,14 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
     out.forEach((bullet, index) => {
       const plain = bullet.replace(/\*\*/g, '');
       if ((woven.includes(index) && !retried) || !kinds.every((kind) => fitsWork(kind, plain))) return;
+      if (!group.every((keyword) => toolFits(keyword.name, plain))) return;
       if (names.some((name) => rivals(name, plain))) return;
       if (!wovenFits(bullet, names, { fit, category })) return;
       // Only a bullet whose subject is this kind of work, or that already
       // lists its tools, takes the skill. Tacked onto the end of another
       // bullet ("…across all production environments, using PyTorch") it
       // reads as keyword stuffing, so the summary and Skills carry it instead.
-      const named = (category === 'BI & Visualization' && BI_NAME_RE.test(bullet))
+      const named = (category === 'BI & Visualization' && BI_NAME_RE.test(bullet) && names.every((name) => DASHBOARD_TOOL_RE.test(name)))
         || (category === 'DevOps & MLOps' && CICD_SUBJECT_RE.test(bullet));
       const subject = named || fittingSubject(bullet, fit) ? 4 : 0;
       const list = toolListIn(bullet) ? 3 : 0;
@@ -894,7 +947,7 @@ export function weaveProjects(projects = [], keywords = [], { perBullet = 2, lim
         const plain = bullet.replace(/\*\*/g, '');
         if (!fitsWork(category, plain)) return;
         const fresh = group.filter((keyword) => {
-          if (rivals(keyword.name, `${plain} ${project.tech || ''}`)) return false;
+          if (rivals(keyword.name, `${plain} ${project.tech || ''}`) || !toolFits(keyword.name, plain)) return false;
           const term = TERMS.find((t) => t.name === keyword.name);
           return !term || countTerm(`${plain} ${project.tech || ''}`, term) === 0;
         });

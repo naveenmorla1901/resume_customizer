@@ -1,5 +1,5 @@
 import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
-import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, resumeToText } from './ats.js';
+import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, isNonSkillTerm, resumeToText } from './ats.js';
 import { focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
 import { isMethodTerm, isWeavable, responsibilityBullets, skillBullets, weaveProjects, weaveSkills } from './jd-bullets.js';
@@ -959,7 +959,7 @@ const NOT_A_SKILL_RE = /\b(?:ICML|NeurIPS|NIPS|ICLR|CVPR|ICCV|ECCV|WACV|MICCAI|A
 
 function toolLikeTerms(jd, resumeText) {
   return extractUnknownTerms(jd, resumeText)
-    .filter((term) => !NOT_A_SKILL_RE.test(term))
+    .filter((term) => !NOT_A_SKILL_RE.test(term) && !isNonSkillTerm(term))
     .filter((term) => {
       const words = term.split(/\s+/).filter(Boolean);
       return words.length <= 3 && words.every((word) => /^[A-Z0-9]/.test(word));
@@ -1066,10 +1066,12 @@ export function addJdKeywords(plan, master, jd) {
   const added = [];
 
   const queue = (label, name) => {
+    if (isNonSkillTerm(name)) return;
     const existing = skills.find((group) => group.label === label);
     const targetLabel = existing ? label : ADDITIONAL_GROUP;
-    const items = skills.find((group) => group.label === targetLabel)?.items || [];
-    if (items.some((item) => item.toLowerCase() === name.toLowerCase())) return;
+    // "Power BI" or "Python" already listed in another row is never repeated
+    // under Additional Skills.
+    if (skills.some((group) => group.items.some((item) => item.toLowerCase() === name.toLowerCase()))) return;
     // "CI/CD" already shown inside "Azure (DevOps, CI/CD)" is never listed twice.
     const known = TERM_BY_NAME.get(name.toLowerCase());
     if (known && skills.some((group) => countTerm(group.items.join(' | '), known) > 0)) return;

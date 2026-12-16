@@ -11,6 +11,7 @@
  *    small they are.
  */
 import { soundsLikePosting } from './jd-bullets.js';
+import { isNonSkillTerm } from './ats.js';
 
 // "50,000+ active cases", "15+ leadership stakeholders": a counted scale.
 // Percentages, money, and plain numbers are results of one bullet and stay.
@@ -173,6 +174,56 @@ function dropPostingCopy(bullets = [], masterBullets = []) {
   return { bullets: out, dropped };
 }
 
+const PAIR_STOP = new Set('a an and the of on in for to with using into from by at as across that which via its their real time real-time enabling automating built deployed developed delivered shipped engineered designed created implemented'.split(' '));
+
+/** Two-word phrases of a bullet's content words: "sentiment analysis", "case data". */
+function phrasePairs(text = '') {
+  const words = plain(text).toLowerCase()
+    .replace(/\bllm[\s-](?:based|powered|driven)\b/g, 'llm')
+    .split(/[^a-z0-9+#/]+/)
+    .filter((word) => word.length > 1 && !PAIR_STOP.has(word));
+  const pairs = new Set();
+  for (let i = 1; i < words.length; i += 1) pairs.add(`${words[i - 1]} ${words[i]}`);
+  return pairs;
+}
+
+function sharedPairs(a, b) {
+  const right = phrasePairs(b);
+  return [...phrasePairs(a)].filter((pair) => right.has(pair)).length;
+}
+
+/**
+ * Two bullets in one role about the same work ("Built LLM-powered sentiment
+ * analysis … on client and case data" next to the real "Deployed LLM based
+ * sentiment analysis on client and case data …") read as padding. The one
+ * closest to a master bullet stays; the role keeps at least three bullets.
+ */
+export function dropRestatements(bullets = [], masterBullets = []) {
+  // A master bullet, even with the job's tools woven in, is the real one: two
+  // of them are never weighed against each other.
+  const isOwn = (bullet) => {
+    const size = phrasePairs(bullet).size || 1;
+    return masterBullets.some((source) => sharedPairs(bullet, source) / size >= 0.6);
+  };
+  const out = [...bullets];
+  let dropped = 0;
+  for (let i = 0; i < out.length && out.length > 3; i += 1) {
+    for (let j = i + 1; j < out.length && out.length > 3; j += 1) {
+      if (sharedPairs(out[i], out[j]) < 3) continue;
+      const ownI = isOwn(out[i]);
+      const ownJ = isOwn(out[j]);
+      if (ownI && ownJ) continue;
+      // The job-led one goes; between two job-led ones, the later.
+      const loser = ownJ ? i : j;
+      out.splice(loser, 1);
+      dropped += 1;
+      if (loser === i) { i -= 1; break; }
+      j -= 1;
+    }
+  }
+  return { bullets: out, dropped };
+}
+
 /**
  * "Engineered high performance FastAPI …" opening two roles reads as one
  * bullet pasted twice: the later role's bullet gets another verb.
@@ -199,15 +250,57 @@ function varyAcrossRoles(roles = []) {
   return { roles: out, changed };
 }
 
+const ADDITIONAL_LABEL = 'Additional Skills';
+const MAX_ADDITIONAL_ITEMS = 5;
+
+/**
+ * The Skills section a recruiter scans once: an item listed in an earlier
+ * row is not listed again ("SQL" under Languages and Data Engineering), as
+ * long as the later row keeps two items; Additional Skills drops place and
+ * degree junk and holds at most five items.
+ */
+export function tidySkills(skills = []) {
+  let removed = 0;
+  const key = (item) => String(item).replace(/\*\*/g, '').trim().toLowerCase();
+  // "SQL" stays under Languages; another row that repeats it loses it.
+  const seen = new Set(skills.filter((group) => /^languages\b/i.test(group.label || '')).flatMap((group) => (group.items || []).map(key)));
+  const rows = skills.map((group) => {
+    if (/^languages\b/i.test(group.label || '')) return { ...group, items: [...(group.items || [])] };
+    const additional = group.label === ADDITIONAL_LABEL;
+    let items = (group.items || []).filter((item, index, all) => all.findIndex((other) => key(other) === key(item)) === index);
+    if (additional) items = items.filter((item) => !isNonSkillTerm(item) && !seen.has(key(item)));
+    else {
+      const fresh = items.filter((item) => !seen.has(key(item)));
+      if (fresh.length >= 2) items = fresh;
+    }
+    if (additional) items = items.slice(0, MAX_ADDITIONAL_ITEMS);
+    removed += (group.items || []).length - items.length;
+    items.forEach((item) => seen.add(key(item)));
+    return { ...group, items };
+  });
+  // Additional Skills is last, so every other row is already in `seen`. A
+  // lone item left there joins the row before it: no row holds one item.
+  const extra = rows.find((group) => group.label === ADDITIONAL_LABEL);
+  const host = rows.filter((group) => group !== extra && group.items.length).at(-1);
+  if (extra && extra.items.length === 1 && host) {
+    host.items = [...host.items, extra.items[0]];
+    extra.items = [];
+  }
+  return { skills: rows.filter((group) => group.items.length), removed };
+}
+
 export function polishPlan(plan = {}, master = {}) {
   let scales = 0;
   let verbs = 0;
   let copied = 0;
+  let restated = 0;
   const perRole = (plan.experience || []).map((role) => {
     const source = (master.experience || []).find((entry) => entry.id === role.id);
     const kept = dropPostingCopy((role.bullets || []).map(hyphenateRealTime), (source?.bullets || []).map(hyphenateRealTime));
     copied += kept.dropped;
-    const numbers = dropRepeatedScales(kept.bullets);
+    const distinct = dropRestatements(kept.bullets, (source?.bullets || []).map(hyphenateRealTime));
+    restated += distinct.dropped;
+    const numbers = dropRepeatedScales(distinct.bullets);
     const varied = varyOpeningVerbs(numbers.bullets);
     scales += numbers.changed;
     verbs += varied.changed;
@@ -222,7 +315,10 @@ export function polishPlan(plan = {}, master = {}) {
   });
   const notes = [...(plan.notes || [])];
   if (copied) notes.push(`Dropped ${copied} job-led bullet${copied === 1 ? '' : 's'} that repeated the posting's own wording.`);
+  if (restated) notes.push(`Dropped ${restated} bullet${restated === 1 ? '' : 's'} that restated another bullet in the same role.`);
   if (scales) notes.push(`Removed ${scales} repeated number${scales === 1 ? '' : 's'} within a role, so each scale figure appears once.`);
   if (verbs) notes.push(`Changed ${verbs} repeated opening verb${verbs === 1 ? '' : 's'}.`);
-  return { ...plan, summary: hyphenateRealTime(tidySummary(plan.summary)), experience, projects, notes };
+  const skillRows = Array.isArray(plan.skills) ? tidySkills(plan.skills) : null;
+  if (skillRows?.removed) notes.push(`Removed ${skillRows.removed} repeated or non-skill item${skillRows.removed === 1 ? '' : 's'} from Skills.`);
+  return { ...plan, summary: hyphenateRealTime(tidySummary(plan.summary)), experience, projects, ...(skillRows ? { skills: skillRows.skills } : {}), notes };
 }

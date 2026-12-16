@@ -516,6 +516,34 @@ const TEAM_LIST_START_RE = /^(?:partner|collaborate|work|engage|liaise|coordinat
 const DEPARTMENT_RE = /^(?:products?|solutions?|technology|technologies|operations|compliance|legal|sales|marketing|finance|security|risk|strategy|engineering|research|design|business|support|growth|data|hr|it|other)$/i;
 const TOOL_CONTEXT_RE = /\b(?:tools?|platforms?|frameworks?|technolog(?:y|ies)|libraries|stack|such\s+as|e\.g\.?|like|including|experience\s+with|familiarity\s+with|knowledge\s+of|proficien\w+\s+(?:in|with))\b/i;
 
+// Terms a posting names that are never the candidate's skills: phone codes
+// ("Albania+355"), places ("Somerville-MA", "UAE"), health conditions a
+// clinic serves ("HIV/AIDS", "PTSD"), campus offices ("Student Affairs"),
+// degrees ("MS Computer Science"), finance-team work ("P2P", "FP&A"),
+// mechanical and RF design tools (HFSS, SolidWorks), a category in the
+// plural ("CRMs"), and a requirement label ("Background HPC").
+const NON_SKILL_TERM_RE = new RegExp([
+  String.raw`\+\d`,
+  String.raw`^(?:usa?|uk|uae|eu|emea|apac|latam|ksa|india|canada|mexico|china|japan|singapore|germany|france|israel|ireland|australia|brazil|dubai|saudi\s+arabia|united\s+(?:states|kingdom|arab\s+emirates))$`,
+  String.raw`\b(?:hiv|aids|ptsd|covid(?:-19)?|adhd|autism|dementia|diabetes|cancer|oncology|opioids?|substance\s+use|mental\s+health)\b`,
+  String.raw`^(?:facilities|student\s+affairs|admissions|registrar|payroll|procurement|human\s+resources|accounts\s+(?:payable|receivable)|benefits)$`,
+  String.raw`^(?:b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|mba|ph\.?d\.?|bachelor'?s?|master'?s?)\s+(?:in\s+|of\s+)?(?:computer|data|statistics|math\w*|engineering|electrical|mechanical|information|business|science|physics|analytics)\b`,
+  String.raw`^(?:p2p|o2c|r2r|fp&a|ap\/ar|gaap|ifrs|sox)$|\baccounting\b`,
+  String.raw`^(?:hfss|cst|creo|solidworks|autocad|catia|ansys|cadence|altium|siemens\s+nx|revit|comsol|keysight\s+ads|abaqus|fusion\s+360)$`,
+  String.raw`^(?:background|arise|requirements?|preferred|nice\s+to\s+have)\b`,
+].join('|'), 'i');
+// Case matters here: "Somerville-MA" is a place and "CRMs" a category, while
+// "Kubernetes" and "Scikit-learn" are tools.
+const PLACE_SUFFIX_RE = /-[A-Z]{2}$/;
+const PLURAL_ACRONYM_RE = /^[A-Z]{2,}s$/;
+
+/** A posting term that is a place, a condition, an office or a degree, not a skill. */
+export function isNonSkillTerm(term = '') {
+  const text = String(term).replace(/\*\*/g, '').trim();
+  if (!text) return true;
+  return PLACE_SUFFIX_RE.test(text) || PLURAL_ACRONYM_RE.test(text) || NON_SKILL_TERM_RE.test(text);
+}
+
 export function extractUnknownTerms(jd = '', resumeText = '') {
   const text = String(jd);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[-•*]/.test(l));
