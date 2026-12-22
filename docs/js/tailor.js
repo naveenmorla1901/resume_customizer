@@ -707,6 +707,8 @@ export function plainRoleTitle(postedTitle = '', jd = '') {
   const body = String(jd || '');
   const count = (re) => (body.match(new RegExp(re.source, 'gi')) || []).length;
 
+  // A Director or Principal Analyst covering AI is not a junior data analyst.
+  if (/\banalyst\b/i.test(title) && /\b(?:director|principal|vp)\b/i.test(title)) return /\b(?:ai|artificial intelligence|genai)\b/i.test(title) ? 'AI Engineer' : 'Data Scientist';
   if (/\banalyst\b/i.test(title)) return 'Data Analyst';
   if (/\bscientist\b/i.test(title)) return 'Data Scientist';
   // A BI developer builds reports and models, not pipelines: "Data Engineer"

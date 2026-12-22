@@ -211,9 +211,28 @@ function cloudKey(name) {
   return 'azure';
 }
 
+const CLOUD_SERVICES = [
+  ['aws', /\b(?:sagemaker|bedrock|redshift|athena|kinesis|dynamodb|cloudwatch|quicksight)\b/i],
+  ['gcp', /\b(?:bigquery|vertex\s+ai|cloud\s+run|dataflow|dataproc|gke)\b/i],
+];
+
 /** Clouds a line names, as aws / azure / gcp. */
 export function cloudsIn(text) {
-  return new Set([...String(text).replace(/\*\*/g, '').matchAll(CLOUD_RE)].map((match) => cloudKey(match[1])));
+  const plain = String(text).replace(/\*\*/g, '');
+  const found = new Set([...plain.matchAll(CLOUD_RE)].map((match) => cloudKey(match[1])));
+  // "BigQuery" on an Azure role is a Google Cloud claim without the name.
+  for (const [cloud, services] of CLOUD_SERVICES) if (services.test(plain)) found.add(cloud);
+  return found;
+}
+
+// The candidate confirmed working on all three at the latest employer
+// (Lisinski), although its bullets only name Azure. Update with a new role.
+const LATEST_ROLE_CLOUDS = ['azure', 'aws', 'gcp'];
+
+/** Clouds the latest role may name: its bullets' and the confirmed ones. */
+export function latestRoleClouds(text) {
+  const named = cloudsIn(text);
+  return named.size ? new Set([...named, ...LATEST_ROLE_CLOUDS]) : named;
 }
 
 // Words that belong to a known skill or tool name ("bedrock", "kubernetes").
@@ -227,7 +246,7 @@ const SCALE_NUMBER_RE = /(?<![A-Za-z0-9-])\d[\d,.]*\s*(?:%|\+|k\b|m\b|x\b)?/i;
 /**
  * DeepSeek's job-led bullets get the same checks as the rule-based ones:
  * no job-ad voice, no borrowed numbers, no cloud the latest role does not
- * use (Lisinski is Azure), no more than three subject words that neither
+ * use, no more than three subject words that neither
  * the resume nor a known tool name backs ("safety events", "geospatial"),
  * no work taken from an older role, no other industry's work, and no bullet
  * that claims two systems languages at once ("in C++, Go, and Java").
@@ -237,7 +256,7 @@ export function trustworthyJdBullet(bullet, { evidence = '', roleBullets = [], r
   if (soundsLikePosting(text) || SCALE_NUMBER_RE.test(text)) return false;
   if (roleBullets.length && foreignWork(text, roleBullets.join(' '))) return false;
   if (SERVICE_LANGUAGES.filter((language) => language.test(text)).length >= 2) return false;
-  const roleClouds = cloudsIn(roleBullets.join(' '));
+  const roleClouds = latestRoleClouds(roleBullets.join(' '));
   if (roleClouds.size && [...cloudsIn(text)].some((cloud) => !roleClouds.has(cloud))) return false;
   if (!evidence) return true;
   const evidenceWords = evidenceSet(evidence);
@@ -421,9 +440,12 @@ function joinList(items) {
 export function skillBullets(keywords = [], { limit = 2, perBullet = 3, roleText = '' } = {}) {
   const groups = new Map();
   // "Workloads on AWS" contradicts a role whose other bullets all say Azure.
-  const roleClouds = cloudsIn(roleText);
+  const roleClouds = latestRoleClouds(roleText);
   for (const keyword of keywords) {
     if (UBIQUITOUS_TOOLS.test(keyword.name)) continue;
+    // The deployment bullet names the job's cloud (job-match.js); "workloads
+    // on AWS" as a line of its own is filler.
+    if (roleClouds.size && /^(?:aws|azure|gcp)$/i.test(keyword.name)) continue;
     if (roleClouds.size && [...cloudsIn(keyword.name)].some((cloud) => !roleClouds.has(cloud))) continue;
     // A second forecasting bullet would only repeat the real one with a tool
     // name; Skills and the other roles carry the library instead.
@@ -818,9 +840,9 @@ function mergeFamilies(groups, perBullet) {
  *   bullet could take.
  */
 export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet = 3 } = {}) {
-  // A role that names its cloud (Lisinski: Azure) never gains another one:
-  // "Power BI and AWS" on an Azure role is a claim the other bullets contradict.
-  const roleClouds = cloudsIn(bullets.join(' '));
+  // A role never gains a cloud it did not use, and a bare cloud name never
+  // joins a tool list ("Power BI and AWS").
+  const roleClouds = latestRoleClouds(bullets.join(' '));
   const groups = mergeFamilies(toolGroups(
     keywords.filter((keyword) => !roleClouds.size || [...cloudsIn(keyword.name)].every((cloud) => roleClouds.has(cloud))),
     perBullet,
@@ -991,8 +1013,8 @@ export function weaveProjects(projects = [], keywords = [], { perBullet = 2, lim
 export function responsibilityBullets(jd = '', { existing = [], limit = 3, evidence = '' } = {}) {
   const candidates = [];
   const evidenceWords = evidence ? evidenceSet(evidence) : null;
-  // The latest role's own cloud: a Lisinski bullet never moves to AWS.
-  const roleClouds = cloudsIn(existing.join(' '));
+  // Only clouds the latest role used.
+  const roleClouds = latestRoleClouds(existing.join(' '));
   let inResponsibilities = false;
   String(jd || '').split(/\r?\n/).forEach((rawLine, index) => {
     const heading = rawLine.trim().replace(/[:\s]+$/, '');

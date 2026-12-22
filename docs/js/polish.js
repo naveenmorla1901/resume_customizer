@@ -12,6 +12,7 @@
  */
 import { soundsLikePosting } from './jd-bullets.js';
 import { isNonSkillTerm } from './ats.js';
+import { TAXONOMY } from './taxonomy.js';
 
 // "50,000+ active cases", "15+ leadership stakeholders": a counted scale.
 // Percentages, money, and plain numbers are results of one bullet and stay.
@@ -101,13 +102,18 @@ function plain(text) {
   return String(text || '').replace(/\*\*/g, '').trim();
 }
 
+/** "… achieving 3 GitHub stars and 1 fork, demonstrating …" keeps the claim. */
+export function dropVanityCount(bullet = '') {
+  return String(bullet).replace(/,?\s+(?:achieving|earning|gaining|with)\s+\d+\s+(?:GitHub\s+)?(?:stars?|forks?)(?:\s+and\s+\d+\s+(?:stars?|forks?))?(?=[,.])/i, '');
+}
+
 export function isVanityBullet(bullet) {
   return VANITY_RE.test(plain(bullet));
 }
 
 /** Project bullets in the master's order, without vanity counts. */
 export function tidyProjectBullets(bullets = [], masterBullets = []) {
-  const order = masterBullets.map(plain);
+  const order = masterBullets.map((bullet) => plain(dropVanityCount(bullet)));
   // A bullet that gained the job's tools ("… using Kafka.") keeps its place:
   // it is matched to the master bullet it shares the longest opening with.
   const shared = (a, b) => {
@@ -130,12 +136,33 @@ export function tidyProjectBullets(bullets = [], masterBullets = []) {
     });
     return best < 0 ? order.length : best;
   };
-  const kept = bullets.filter((bullet) => !isVanityBullet(bullet));
-  const list = kept.length ? kept : bullets;
+  const cleaned = bullets.map(dropVanityCount);
+  const kept = cleaned.filter((bullet) => !isVanityBullet(bullet));
+  const list = kept.length ? kept : cleaned;
   return list
     .map((bullet, index) => ({ bullet, index }))
     .sort((a, b) => position(a.bullet) - position(b.bullet) || a.index - b.index)
     .map(({ bullet }) => bullet);
+}
+
+/** "Hands-on with A and B. Hands-on experience with C." becomes one sentence. */
+function mergeHandsOn(summary) {
+  const re = /(?<=^|[.!?]\s)Hands-on (?:experience )?with ((?:(?!\.(?:\s|$)).)+)\.(?=\s|$)/g;
+  const found = [...summary.matchAll(re)];
+  if (found.length < 2) return summary;
+  const items = [];
+  for (const match of found) {
+    for (const item of match[1].split(/,\s+(?:and\s+)?|\s+and\s+/)) {
+      if (item && !items.some((other) => plain(other).toLowerCase() === plain(item).toLowerCase())) items.push(item);
+    }
+  }
+  const list = items.length > 2 ? `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}` : items.join(' and ');
+  let first = true;
+  return summary.replace(re, () => {
+    const out = first ? `Hands-on experience with ${list}.` : '';
+    first = false;
+    return out;
+  }).replace(/\s{2,}/g, ' ').trim();
 }
 
 /**
@@ -143,17 +170,37 @@ export function tidyProjectBullets(bullets = [], masterBullets = []) {
  * and with hands-on Azure" -> "LangChain, RAG, and MLOps, with hands-on Azure".
  */
 export function tidySummary(summary = '') {
-  return String(summary || '')
+  return mergeHandsOn(String(summary || ''))
     .replace(/,\s+(?:and\s+)?([^,.;]+),\s+and\s+(with|plus)\s+hands-on\b/g, ', and $1, $2 hands-on')
     .replace(/\bArtificial Intelligence and Machine Learning\b/g, 'AI and Machine Learning');
 }
 
 /**
  * "real time analytics" and "real-time analytics" on one page read as two
- * terms: a compound before a noun is hyphenated everywhere.
+ * terms: a compound before a noun is hyphenated everywhere. The same goes for
+ * "LLM based", "high performance", "end to end" and "data driven".
  */
 export function hyphenateRealTime(text = '') {
-  return String(text || '').replace(/\b([Rr])eal\s+time(?=(?:\*\*)?\s+(?:\*\*)?[A-Za-z])/g, '$1eal-time');
+  return String(text || '')
+    .replace(/\b([Rr])eal\s+time(?=(?:\*\*)?\s+(?:\*\*)?[A-Za-z])/g, '$1eal-time')
+    .replace(/\b(LLM|AI|GPU|RAG|ML|GNN|[Cc]loud|[Dd]ata|[Uu]ser)\s+(based|powered|driven)\b/g, '$1-$2')
+    .replace(/\b([Hh])igh\s+(performance|performing|quality|volume)(?=(?:\*\*)?\s+(?:\*\*)?[A-Za-z])/g, '$1igh-$2')
+    .replace(/\b([Ee])nd\s+to\s+end(?=(?:\*\*)?\s+(?:\*\*)?[A-Za-z])/g, '$1nd-to-end')
+    .replace(/\b([Cc])ross\s+(functional|environment)\b/g, '$1ross-$2')
+    .replace(/\b([Ll])arge\s+scale(?=(?:\*\*)?\s+(?:\*\*)?[A-Za-z])/g, '$1arge-scale')
+    .replace(/\b([Mm])ulti\s+(agent|provider|modal)\b/g, '$1ulti-$2')
+    .replace(/\b([Ff])ine\s+(tuned|tuning)\b/g, '$1ine-$2')
+    .replace(/\b([Ss])elf\s+service\b/g, '$1elf-service')
+    .replace(/\b([Zz])ero\s+downtime\b/g, '$1ero-downtime')
+    .replace(/\b([Ff])orward\s+looking\b/g, '$1orward-looking')
+    .replace(/\bdecision\s+making(?=\s+(?:time|process))/g, 'decision-making')
+    .replace(/\bNeural Network(\*\*)? based\b/g, 'Neural Network$1-based')
+    .replace(/\bgraph structured\b/g, 'graph-structured')
+    .replace(/\binter sensor\b/g, 'inter-sensor')
+    .replace(/\bAI generated\b/g, 'AI-generated')
+    .replace(/\bmulti LLM(\*\*)? with\b/g, 'multi-LLM$1 support with')
+    // Bold is for skills and results, not for a verb or a UI detail.
+    .replace(/\*\*(auto[- ]generates|progress tracking|sandboxed|Normalized|Open sourced|data[- ]driven sales)\*\*/g, '$1');
 }
 
 /**
@@ -259,16 +306,20 @@ const MAX_ADDITIONAL_ITEMS = 5;
  * long as the later row keeps two items; Additional Skills drops place and
  * degree junk and holds at most five items.
  */
-export function tidySkills(skills = []) {
+export function tidySkills(skills = [], master = {}) {
+  const owned = new Set((master.skills || []).flatMap((group) => (group.items || []).map((item) => String(item).trim().toLowerCase())));
+  // A row other than Additional Skills never shows junk either; the master's
+  // own items always pass.
+  const junk = (item) => isNonSkillTerm(item) && !owned.has(String(item).replace(/\*\*/g, '').trim().toLowerCase());
   let removed = 0;
   const key = (item) => String(item).replace(/\*\*/g, '').trim().toLowerCase();
   // "SQL" stays under Languages; another row that repeats it loses it.
   const seen = new Set(skills.filter((group) => /^languages\b/i.test(group.label || '')).flatMap((group) => (group.items || []).map(key)));
   const rows = skills.map((group) => {
-    if (/^languages\b/i.test(group.label || '')) return { ...group, items: [...(group.items || [])] };
+    if (/^languages\b/i.test(group.label || '')) return { ...group, items: (group.items || []).filter((item) => !junk(item)) };
     const additional = group.label === ADDITIONAL_LABEL;
-    let items = (group.items || []).filter((item, index, all) => all.findIndex((other) => key(other) === key(item)) === index);
-    if (additional) items = items.filter((item) => !isNonSkillTerm(item) && !seen.has(key(item)));
+    let items = (group.items || []).filter((item) => !junk(item)).filter((item, index, all) => all.findIndex((other) => key(other) === key(item)) === index);
+    if (additional) items = items.filter((item) => !seen.has(key(item)));
     else {
       const fresh = items.filter((item) => !seen.has(key(item)));
       if (fresh.length >= 2) items = fresh;
@@ -279,11 +330,13 @@ export function tidySkills(skills = []) {
     return { ...group, items };
   });
   // Additional Skills is last, so every other row is already in `seen`. A
-  // lone item left there joins the row before it: no row holds one item.
+  // lone known tool left there joins the row before it, so no row holds one
+  // item; a lone unknown term ("Workday" under Statistics) is dropped.
   const extra = rows.find((group) => group.label === ADDITIONAL_LABEL);
   const host = rows.filter((group) => group !== extra && group.items.length).at(-1);
   if (extra && extra.items.length === 1 && host) {
-    host.items = [...host.items, extra.items[0]];
+    if (TAXONOMY.some((term) => key(term.name) === key(extra.items[0])) || owned.has(key(extra.items[0]))) host.items = [...host.items, extra.items[0]];
+    else removed += 1;
     extra.items = [];
   }
   return { skills: rows.filter((group) => group.items.length), removed };
@@ -318,7 +371,7 @@ export function polishPlan(plan = {}, master = {}) {
   if (restated) notes.push(`Dropped ${restated} bullet${restated === 1 ? '' : 's'} that restated another bullet in the same role.`);
   if (scales) notes.push(`Removed ${scales} repeated number${scales === 1 ? '' : 's'} within a role, so each scale figure appears once.`);
   if (verbs) notes.push(`Changed ${verbs} repeated opening verb${verbs === 1 ? '' : 's'}.`);
-  const skillRows = Array.isArray(plan.skills) ? tidySkills(plan.skills) : null;
+  const skillRows = Array.isArray(plan.skills) ? tidySkills(plan.skills, master) : null;
   if (skillRows?.removed) notes.push(`Removed ${skillRows.removed} repeated or non-skill item${skillRows.removed === 1 ? '' : 's'} from Skills.`);
   return { ...plan, summary: hyphenateRealTime(tidySummary(plan.summary)), experience, projects, ...(skillRows ? { skills: skillRows.skills } : {}), notes };
 }

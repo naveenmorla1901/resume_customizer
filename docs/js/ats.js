@@ -492,7 +492,8 @@ export function keywordNames(report) {
 // schedule, department, location. A bullet line with any of these is skipped
 // whole, so "Hybrid, White Plains, NY" does not leak "White Plains".
 const JOB_META_RE = /\b(?:hybrid|remote|on-?site|in[- ]office|full[- ]time|part[- ]time|contract(?:or)?|temporary|permanent|internship|senior|junior|mid[- ]level|entry[- ]level|dept|department|division|location|schedule|shift|salary|pay\s+range|benefits|requisition|job\s+(?:id|code|family|type)|m\s*-\s*f|mon(?:day)?\s*[-–]\s*fri(?:day)?|\d{1,2}\s*(?:am|pm)|years?|degree|bachelor|master'?s|ph\.?d|enrolled|travel|sponsorship|visa)\b/i;
-const US_PLACE_RE = /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,\s*(?:[A-Z]{2}|USA?|United States)\b/;
+// "McLean, VA: $229,900": inner capitals count, and a pay line is never a list.
+const US_PLACE_RE = /\b[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?,\s*(?:[A-Z]{2}|USA?|United States)\b/;
 // A chunk that starts with a verb ("Develop APIs") is a duty, and one that
 // ends with people ("Partner Engineers") is a team, not a tool.
 const DUTY_START_RE = /^(?:develop|build|design|create|manage|support|ensure|work|lead|drive|deliver|collaborate|partner|maintain|implement|perform|provide|use|apply|write|own|help|analy[sz]e|communicate|present|deploy|monitor|test|review|engineer|architect|operate|find|define|prepare|integrate|frame|influence|contribute|participate|mentor|coordinate|document|translate|identify|research|evaluate|improve|optimi[sz]e|automate|currently|adapt|prototype|collaborate|partner)(?:s|es|d|ed|ing)?\b/i;
@@ -507,6 +508,8 @@ const SOFT_WORD_RE = /\b(?:skills?|entry|collaboration|communication|partnership
 // What a tool name looks like: an acronym (TMS, HIPAA), inner capitals
 // (vLLM, PySpark), a digit or symbol (C#, .NET, GPT-4).
 const TECH_SHAPE_RE = /[A-Z]{2,}|[a-z][A-Z]|\d|[#+]|\.[A-Za-z]/;
+// Pay ranges and benefit lists name cities and insurance, never tools.
+const PAY_OR_BENEFIT_RE = /\$\s?\d|\b(?:dental|health\s+insurance|401\s*\(?k\)?|paid\s+time\s+off|parental\s+leave|life\s+insurance|disability)\b/i;
 // A line that lists tools gives single words like "Playwright" context.
 // "Nov 17, 2026", "12/01/2026": a posting date tag, not a tool.
 const DATE_LINE_RE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/i;
@@ -530,6 +533,10 @@ const NON_SKILL_TERM_RE = new RegExp([
   String.raw`^(?:b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|mba|ph\.?d\.?|bachelor'?s?|master'?s?)\s+(?:in\s+|of\s+)?(?:computer|data|statistics|math\w*|engineering|electrical|mechanical|information|business|science|physics|analytics)\b`,
   String.raw`^(?:p2p|o2c|r2r|fp&a|ap\/ar|gaap|ifrs|sox)$|\baccounting\b`,
   String.raw`^(?:hfss|cst|creo|solidworks|autocad|catia|ansys|cadence|altium|siemens\s+nx|revit|comsol|keysight\s+ads|abaqus|fusion\s+360)$`,
+  // Benefits, offices and HR paperwork.
+  String.raw`\b(?:dental|vision\s+(?:care|plan|insurance)|medical|insurance|401\s*\(?k\)?|pto|hsa|fsa|ppo|tuition|parental|bonus|equity)\b|^(?:hq|headquarters|hr|eoe|eeo|ada|llc|inc|vision)$`,
+  // Building trades and mechanical design, HR and office software.
+  String.raw`^(?:hvac|bim|cad|cam|cad\s*\/\s*cam|cae|plm|commissioning|procore|bluebeam|workday|adp|ukg|peoplesoft|successfactors|pypi|npm|(?:microsoft\s+|ms\s+)?(?:word|outlook|office|powerpoint))$`,
   String.raw`^(?:background|arise|requirements?|preferred|nice\s+to\s+have)\b`,
 ].join('|'), 'i');
 // Case matters here: "Somerville-MA" is a place and "CRMs" a category, while
@@ -551,7 +558,7 @@ export function extractUnknownTerms(jd = '', resumeText = '') {
   for (const line of lines) {
     const clean = line.replace(/^[-•*]\s*/, '');
     if (JOB_META_RE.test(clean) || US_PLACE_RE.test(clean) || PAGE_META_LINE_RE.test(clean) || DATE_LINE_RE.test(clean)) continue;
-    if (TEAM_LIST_START_RE.test(clean)) continue;
+    if (TEAM_LIST_START_RE.test(clean) || PAY_OR_BENEFIT_RE.test(clean)) continue;
     const chunks = clean.split(/[,;|]/);
     // "- Partnership", "- Flex", "- Boston": a one-item bullet is a sidebar
     // tag, not a tool list, unless the item itself looks like a tool.

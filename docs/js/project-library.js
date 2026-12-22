@@ -106,7 +106,7 @@ export const PROJECT_LIBRARY = [
     bullets: [
       'Developed a **Graph Neural Network** based anomaly detection system for multivariate time series, leveraging graph structured representations to model complex inter sensor dependencies for **industrial IoT** datasets.',
       'Designed graph construction from sensor correlation matrices and trained GNN models to identify anomalous **temporal patterns**, outperforming traditional statistical baselines in detection accuracy.',
-      '**Open sourced** the implementation achieving 3 GitHub stars and 1 fork, demonstrating practical applicability of **graph deep learning** for predictive maintenance in manufacturing environments.',
+      'Open sourced the implementation, showing how **graph deep learning** applies to predictive maintenance in manufacturing environments.',
     ],
   },
   {
