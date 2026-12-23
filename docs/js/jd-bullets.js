@@ -116,7 +116,7 @@ const JOB_AD_RE = /\bnot\s+(?:just|only|merely)\b|\bas\s+well\s+as\b|\bmentorshi
 // Work that belongs to another kind of employer. The latest role may claim the
 // job's tools, but "GPU inference on the factory floor" at a law firm is wrong
 // on its face unless the role's own bullets already say it.
-const FOREIGN_WORK_RE = /\b(?:manufactur\w*|predictive\s+maintenance|equipment|factor(?:y|ies)|shop\s+floor|sensors?|robot\w*|gpus?|cuda|semiconductors?|wafers?|plcs?|scada|inventory|clinical|patients?|microscop\w*|connectom\w*)\b/gi;
+const FOREIGN_WORK_RE = /\b(?:manufactur\w*|predictive\s+maintenance|equipment|factor(?:y|ies)|shop\s+floor|sensors?|robot\w*|gpus?|cuda|semiconductors?|wafers?|plcs?|scada|inventory|clinical|patients?|microscop\w*|connectom\w*|actuarial|underwriting|refiner(?:y|ies)|medicaid)\b/gi;
 
 function foreignWork(text, roleText) {
   const role = String(roleText || '').toLowerCase();
@@ -409,6 +409,9 @@ const SKILL_TEMPLATES = {
   'Statistics': (list) => `Applied ${list} to measure impact and guide product and business decisions`,
   'Practices': (list) => `Delivered models and data products in ${list} sprints with cross-functional teams`,
 };
+
+/** Tools that claim how a model was built; only Skills and new job bullets name them. */
+export const MODEL_TOOL_CATEGORIES = ['Frameworks & Libraries', 'Statistical computing', 'NLP libraries', 'Python plotting'];
 
 // Methods are not tools: "with Git and Agile" reads wrong, so they get the
 // Practices wording. Display names follow how the tools spell themselves.
@@ -954,6 +957,9 @@ export function weaveSkills(bullets = [], keywords = [], { limit = 2, perBullet 
 export function weaveProjects(projects = [], keywords = [], { perBullet = 2, limit = 3, projectCap = Infinity, bulletCap = Infinity } = {}) {
   const groups = toolGroups(keywords, perBullet);
   groups.delete('Data warehouse');
+  // A library or statistics language says how a model was built: never add one
+  // to work that was not built with it ("web scraper ... and Hugging Face").
+  for (const category of MODEL_TOOL_CATEGORIES) groups.delete(category);
   const out = projects.map((project) => ({ ...project, bullets: [...(project.bullets || [])] }));
   const taken = new Set();
   const used = [];

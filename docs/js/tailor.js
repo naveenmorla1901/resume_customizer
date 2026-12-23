@@ -2,7 +2,7 @@ import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
 import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, isNonSkillTerm, resumeToText } from './ats.js';
 import { focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
-import { isMethodTerm, isWeavable, responsibilityBullets, skillBullets, weaveProjects, weaveSkills } from './jd-bullets.js';
+import { isMethodTerm, isWeavable, MODEL_TOOL_CATEGORIES, responsibilityBullets, skillBullets, weaveCategory } from './jd-bullets.js';
 import { isVanityBullet } from './polish.js';
 import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, skillSeparator, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
@@ -778,10 +778,10 @@ export function mirrorJobTitle(plan, master, jd) {
   return { ...plan, summary, notes, targetTitle: '' };
 }
 
-const JD_LEAD_BULLETS = 3;
+const JD_LEAD_BULLETS = 4;
 
 /**
- * Lead the latest role with up to three bullets written from the JD's own
+ * Lead the latest role with up to four bullets written from the JD's own
  * responsibility lines, so a recruiter sees the job's language in the first
  * lines of the most recent role. Opt-out in Settings.
  */
@@ -808,7 +808,7 @@ function latestRoleGaps(jd, roleText) {
     .slice(0, MAX_WOVEN_TERMS);
 }
 
-export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS, skillLimit = limit <= 2 ? 1 : 2 } = {}) {
+export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS, skillLimit = 1 } = {}) {
   const latest = (master.experience || [])[0];
   if (!latest) return plan;
   const experience = (plan.experience || []).map((role) => ({ ...role, bullets: [...(role.bullets || [])] }));
@@ -830,62 +830,42 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
       // enough substance.
       .filter((bullet) => String(bullet).replace(/\*\*/g, '').length >= 80)
       .slice(0, limit);
-  // Recruiters read the first lines of the latest role. Required tools and
-  // skills those lines still do not name are woven into the role's real
-  // bullets, which then move up; only what no bullet can take gets a short
-  // bullet of its own.
+  // A tool is never glued into a real bullet ("forecasting models with R"):
+  // that claims work was built with it. Missing tools are named by the job
+  // bullets above, by project bullets whose work fits them, and by Skills.
   const shown = [...lead, ...entry.bullets.slice(0, 4)].join(' ').replace(/\*\*/g, '');
   const gaps = latestRoleGaps(jd, shown);
-  const weave = weaveSkills(entry.bullets, gaps, { limit: 3 });
-  // Tools the role could not take go into project bullets whose work fits
-  // them (a web framework into a UI project, Kafka into a data pipeline), so
-  // the projects show the posting's stack too.
-  const tools = weave.rest.filter((keyword) => !isMethodTerm(keyword));
+  // Project bullets never gain a tool either ("a pipeline with dbt that polls
+  // Gmail"): it was not used there.
+  const tools = gaps.filter((keyword) => !isMethodTerm(keyword));
   const masterProjects = master.projects || [];
   const older = addManufacturingWork(experience, latest.id, jd);
   const imaging = addSegmentationTool(plan.projects || [], masterProjects, jd);
-  const projectWeave = weaveProjects(
-    imaging.projects.map((project) => ({
-      ...project,
-      tech: project.tech || masterProjects.find((p) => p.id === project.id)?.tech || '',
-    })),
-    tools,
-    // A one-page resume (two JD-led bullets) keeps two projects of two bullets.
-    limit <= 2 ? { projectCap: 2, bulletCap: 2 } : {},
-  );
-  // What still has no home gets one short bullet worded for that kind of
-  // work ("Built REST APIs and backend services with Spring Boot …"), so a
-  // recruiter sees every required tool in the experience section. Methods
-  // (Deep Learning, Computer Vision) never get one: the summary names them.
-  const leftoverTools = projectWeave.rest;
-  const leftover = weave.woven.length ? Math.min(1, skillLimit) : skillLimit;
-  const extra = leftover > 0 && leftoverTools.length ? skillBullets(leftoverTools, { limit: leftover, roleText: entry.bullets.join(' ') }) : { bullets: [], used: [] };
-  const skills = { bullets: extra.bullets, used: [...weave.used, ...extra.used] };
-  const projects = projectWeave.used.length || imaging.used ? projectWeave.projects : plan.projects;
+  // Local tailoring, or DeepSeek with too few job bullets: one short bullet
+  // worded for that kind of work, never one that claims a model library.
+  const leftoverTools = tools.filter((keyword) => !MODEL_TOOL_CATEGORIES.includes(weaveCategory(keyword)));
+  const extra = aiLead.length < 3 && skillLimit > 0 && leftoverTools.length
+    ? skillBullets(leftoverTools, { limit: skillLimit, roleText: entry.bullets.join(' ') })
+    : { bullets: [], used: [] };
+  const skills = extra;
+  const projects = imaging.used ? imaging.projects : plan.projects;
   const added = [...lead, ...skills.bullets];
-  if (!added.length && !weave.woven.length && !projectWeave.used.length && !older && !imaging.used) return plan;
+  if (!added.length && !older && !imaging.used) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
-  const wovenFirst = [
-    ...weave.woven.slice().sort((a, b) => a - b).map((index) => weave.bullets[index]),
-    ...weave.bullets.filter((_, index) => !weave.woven.includes(index)),
-  ];
   // The generic tool bullet has no result, so a real bullet is read first.
   entry.bullets = [
     ...emphasizeBullets(lead, keywords),
-    ...wovenFirst.slice(0, 1),
+    ...entry.bullets.slice(0, 1),
     ...emphasizeBullets(skills.bullets, keywords),
-    ...wovenFirst.slice(1),
+    ...entry.bullets.slice(1),
   ];
-  entry.jdLead = added.length + Math.max(weave.woven.length, skills.bullets.length ? 1 : 0);
+  entry.jdLead = added.length + (skills.bullets.length ? 1 : 0);
   const notes = [...(plan.notes || [])];
   if (lead.length) {
     notes.push(`Led the latest role with ${lead.length} bullet${lead.length === 1 ? '' : 's'} ${aiLead.length ? 'DeepSeek wrote' : 'written'} from the job description's responsibilities and requirements, using its keywords in new wording. Review them and be ready to discuss them in an interview.`);
   }
   if (skills.used.length) {
     notes.push(`Named the job's ${skills.used.join(', ')} in the latest role so a recruiter sees them in its first lines. Be ready to discuss them in an interview.`);
-  }
-  if (projectWeave.used.length) {
-    notes.push(`Named the job's ${projectWeave.used.join(', ')} in project bullets and tech lines where the work fits. Be ready to discuss them in an interview.`);
   }
   if (older) notes.push(`Added a predictive maintenance bullet to ${older} because the job is about manufacturing work. Review it and be ready to discuss it in an interview.`);
   if (imaging.used) notes.push(`Named the job's ${imaging.used} in the MRI project's preprocessing bullet. Be ready to discuss it in an interview.`);
@@ -894,7 +874,7 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
     experience,
     projects,
     // The summary and Skills section repeat these terms (addJdKeywords).
-    wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used, ...projectWeave.used]),
+    wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used]),
     notes,
   };
 }
@@ -971,7 +951,7 @@ function toolLikeTerms(jd, resumeText) {
 const MAX_ADDED_KEYWORDS = 14;
 // Additional Skills is a short list of the job's extra tools, not a dump of
 // every term the posting names.
-const MAX_ADDITIONAL_ADDED = 5;
+const MAX_ADDITIONAL_ADDED = 10;
 const MAX_SUMMARY_KEYWORDS = 4;
 const MAX_UNSHOWN_TERMS = 3;
 
@@ -1015,10 +995,8 @@ function insertWorkingKnowledge(summary = '', sentence = '') {
   // afterthought and often wraps onto a line of its own, so a single tool
   // joins the sentence before it instead.
   const single = /^Hands-on experience with ([^,]+?)\.$/.exec(plain(sentence));
-  if (single && !/\band\b/.test(single[1]) && at > 0) {
-    sentences[at - 1] = `${sentences[at - 1].replace(/[.!?]$/, '')}, plus hands-on experience with ${single[1]}.`;
-    return normalizeText(sentences.join(' '));
-  }
+  // Skills carries a single tool; "plus hands-on experience with R" reads as filler.
+  if (single && !/\band\b/.test(single[1]) && at > 0) return text;
   sentences.splice(at, 0, sentence);
   return normalizeText(sentences.join(' '));
 }
@@ -1192,6 +1170,8 @@ export function normalizePlan(plan = {}, master = {}) {
       ...(title ? { title } : {}),
       ...(company ? { company } : {}),
       ...(dates ? { dates } : {}),
+      // Which master bullets were reworded, and into what (ai.js).
+      ...(incoming.sources?.length ? { sources: incoming.sources, reworded: incoming.reworded || [] } : {}),
     };
   });
 

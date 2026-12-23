@@ -194,6 +194,15 @@ export function enrollmentSentence(master = {}, format = null) {
 
 const CICD_RE = /\bci\/cd\b/i;
 const TWO_PAGE_MIN_LATEST = 5;
+// Three or four job bullets above three or four real ones.
+const TWO_PAGE_MAX_LATEST = 7;
+const TWO_PAGE_PROJECTS = 2;
+const TWO_PAGE_SKILLS = { maxGroups: 5, maxItems: 10, minItems: 4, maxRescued: 10 };
+// Projects that only belong on a resume for that kind of job.
+const NICHE_PROJECTS = [
+  { project: /\btrading\b|alpha-attribution/i, jd: /\b(?:trading|quantitative\s+(?:research|trading|finance)|investments?|(?:capital|financial|equity)\s+markets?|banking|hedge\s+funds?|asset\s+management|crypto\w*)\b/i },
+  { project: /\bcricket\b/i, jd: /\b(?:sports?|cricket|athlet\w*)\b/i },
+];
 export const TWO_PAGE_YEARS = '5+';
 // Two pages: 4-5 summary lines (about 150 characters each at 9.5pt).
 export const TWO_PAGE_SUMMARY_MIN = 540;
@@ -516,7 +525,7 @@ export function ensureJdSkills(skills = [], master = {}, keywords = [], limit = 
 }
 
 /** Keep the JD's best-matched skill groups and items for a one-page layout. */
-export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE_SKILL_GROUPS, maxItems = ONE_PAGE_SKILL_ITEMS } = {}) {
+export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE_SKILL_GROUPS, maxItems = ONE_PAGE_SKILL_ITEMS, minItems = maxItems, maxRescued = 5 } = {}) {
   // Whole-word matches only: "SQL" must not count "PostgreSQL" or "MySQL".
   const terms = keywords
     .filter((k) => k.score !== false)
@@ -532,7 +541,8 @@ export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE
     // Added JD keywords sit right after the matched items in their group.
     return {
       label: group.label,
-      items: [...matched, ...rest].slice(0, maxItems),
+      // Unasked items only fill a short row, up to minItems.
+      items: [...matched, ...rest.slice(0, Math.max(0, minItems - matched.length))].slice(0, maxItems),
       hits: matched.reduce((sum, item) => sum + score(item), 0),
       index,
     };
@@ -550,7 +560,7 @@ export function compactSkills(skills = [], keywords = [], { maxGroups = ONE_PAGE
   const covered = (term) => kept.some((g) => g.items.some((item) => term.re.test(String(item))));
   const rescued = [];
   for (const term of terms.filter((t) => !covered(t)).sort((a, b) => b.weight - a.weight)) {
-    if (rescued.length >= 5) break;
+    if (rescued.length >= maxRescued) break;
     if (rescued.some((item) => term.re.test(item))) continue;
     const item = filled.slice(maxGroups).flatMap((g) => g.items).find((value) => term.re.test(String(value)));
     if (item) rescued.push(String(item));
@@ -752,18 +762,20 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
   next.experience = (plan.experience || []).map((role, index) => {
     if (index !== 0 || !role.jdLead) return role;
     const result = dedupeRoleBullets(role.bullets || [], role.jdLead, {
-      originals: (master.experience || []).find((item) => item.id === role.id)?.bullets || [],
+      originals: [...((master.experience || []).find((item) => item.id === role.id)?.bullets || []), ...(role.reworded || [])],
     });
     deduped = result.dropped;
     // Two pages keep a full latest role, but never a sixth bullet that repeats.
-    const count = format.pages === 1 ? result.kept : Math.max(result.kept, TWO_PAGE_MIN_LATEST);
+    const count = format.pages === 1 ? result.kept : Math.min(Math.max(result.kept, TWO_PAGE_MIN_LATEST), TWO_PAGE_MAX_LATEST);
     // The same bullet twice is never padding: another real bullet fills in.
     const seen = new Set();
     const distinct = result.bullets.slice(0, count).filter((bullet) => !seen.has(bulletKey(bullet)) && seen.add(bulletKey(bullet)));
     if (format.pages !== 1 && distinct.length < TWO_PAGE_MIN_LATEST) {
       const source = (master.experience || []).find((item) => item.id === role.id)?.bullets || [];
-      for (const bullet of source) {
+      for (const [at, bullet] of source.entries()) {
         if (distinct.length >= TWO_PAGE_MIN_LATEST) break;
+        // Its reworded form is already on the page.
+        if (role.sources?.includes(at)) continue;
         if (!distinct.some((shown) => overlap(shown, bullet) >= 0.5)) distinct.push(bullet);
       }
     }
@@ -833,6 +845,26 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
   }
 
   if (format.pages !== 1) {
+    // Two related projects. Custom instructions keep the list they asked for.
+    if (!(inputPlan.pinTerms || []).length && !inputPlan.keepProjects) {
+      const offTopic = (selected) => {
+        const project = (master.projects || []).find((item) => item.id === selected.id);
+        const text = `${project?.name || ''} ${(project?.bullets || []).join(' ')}`;
+        return NICHE_PROJECTS.some((niche) => niche.project.test(text) && !niche.jd.test(jd));
+      };
+      const all = next.projects || [];
+      const related = all.filter((selected) => !offTopic(selected));
+      next.projects = (related.length ? related : all).slice(0, TWO_PAGE_PROJECTS);
+      const names = next.projects
+        .map((selected) => (master.projects || []).find((project) => project.id === selected.id)?.name)
+        .filter(Boolean);
+      next.notes = next.notes.map((note) => (
+        /^Selected .+ from the project library/.test(note) && names.length
+          ? `Selected ${names.join(', ')} from the project library and ordered them by relevance.`
+          : note
+      ));
+    }
+    next.skills = compactSkills(next.skills, keywords, TWO_PAGE_SKILLS);
     summary = setSummaryYears(summary, summaryYears);
     // The custom instructions' own years claim is left exactly as asked.
     if (!String(years || '').trim()) summary = showCareerStart(summary, master, format.years);

@@ -291,7 +291,7 @@ function validateJdBullets(candidates, role, companies = [], evidence = '', role
   const roleText = [role.title, role.company, ...(role.bullets || []), extra].join(' ');
   const roleNumbers = new Set((roleText.match(/\d[\d,.]*%?/g) || []).map((n) => n.replace(/[,.]+$/, '')));
   const out = [];
-  for (const candidate of candidates.slice(0, 3)) {
+  for (const candidate of candidates.slice(0, 4)) {
     const value = normalizeText(String(candidate || '')).replace(/^[-•*]\s*/, '');
     if (value.length < 60 || value.length > 300) continue;
     if (/\b(?:I|me|my|we|our|us)\b/.test(value)) continue;
@@ -303,7 +303,7 @@ function validateJdBullets(candidates, role, companies = [], evidence = '', role
     // no borrowed scale numbers, no other cloud, no off-domain claims.
     // With custom instructions the candidate decides what the role claims
     // (another cloud, a new domain): only the job-ad voice check stays.
-    if (!trustworthyJdBullet(value, lenient ? {} : { evidence, roleEvidence, roleBullets: role.bullets || [] })) continue;
+    if (!trustworthyJdBullet(value, lenient ? {} : { roleBullets: role.bullets || [] })) continue;
     out.push(/[.!]$/.test(value) ? value : `${value}.`);
   }
   return out;
@@ -359,6 +359,38 @@ function instructionRoleFields(entry = {}, role = {}, instructions = '', master 
   return out;
 }
 
+const textOf = (bullet) => (typeof bullet === 'string' ? bullet : String(bullet?.text || ''));
+const numberSet = (text) => new Set(numbersIn(text).map((n) => n.replace(/%$/, '')));
+
+/**
+ * Bullets reworded toward the job, returned as {from, text}. A rewording keeps
+ * exactly its source's numbers and names no tool its role does not; one that
+ * fails goes back to the source bullet, so one bad line never cancels the rest.
+ */
+export function rewordBullets(entries, role, { maxLength = 320, maxCount = 5, companies = [] } = {}) {
+  const originals = role.bullets || [];
+  const roleText = [role.title, role.company, ...originals].join(' ');
+  const out = { bullets: [], sources: [], reworded: [] };
+  for (const entry of entries || []) {
+    const from = Number(entry?.from);
+    if (!Number.isInteger(from) || !originals[from] || out.sources.includes(from)) continue;
+    const value = normalizeText(textOf(entry).replace(/\*\*/g, '')).replace(/^[-•]\s*/, '');
+    const wanted = numberSet(originals[from]);
+    const found = numberSet(value);
+    const ok = value.length >= 40 && value.length <= maxLength
+      && found.size === wanted.size && [...found].every((n) => wanted.has(n))
+      && !/\b(?:I|me|my|we|our|us)\b/.test(value)
+      && !mentionsCompany(value, companies)
+      && !TAXONOMY.some((term) => countTerm(value, term) > 0 && countTerm(roleText, term) === 0);
+    const bullet = ok ? (/[.!]$/.test(value) ? value : `${value}.`) : originals[from];
+    out.sources.push(from);
+    out.bullets.push(bullet);
+    if (bullet !== originals[from]) out.reworded.push(bullet);
+    if (out.bullets.length >= maxCount) break;
+  }
+  return out;
+}
+
 function validatePlan(raw, master, report, opts = {}) {
   const roles = master.experience || [];
   const projects = master.projects || [];
@@ -372,6 +404,7 @@ function validatePlan(raw, master, report, opts = {}) {
 
   let rewroteLatest = false;
   let condensed = 0;
+  let instructedOlder = 0;
   let instructed = 0;
   const onePage = opts.format?.pages === 1;
   // The candidate's own instructions: what they name may be added anywhere
@@ -381,7 +414,33 @@ function validatePlan(raw, master, report, opts = {}) {
   const jdText = String(opts.jd || '');
   let experience = Array.isArray(raw.experience) ? raw.experience : [];
   experience = roles.map((role, index) => {
-    const entry = experience.find((r) => r.id === role.id) || {};
+    let entry = experience.find((r) => r.id === role.id) || {};
+    const paired = Array.isArray(entry.bullets) && entry.bullets.some((b) => Number.isInteger(Number(b?.from)));
+    if (paired && opts.allowRewrite && !hasInstructions) {
+      const limits = onePage ? [2, 3, 2, 2] : [4, 5, 5, 5];
+      const result = rewordBullets(entry.bullets, role, {
+        maxLength: onePage ? 260 : 320,
+        maxCount: limits[index] ?? 3,
+        companies: opts.companies || [],
+      });
+      // A role never shrinks to one or two lines because the model sent few.
+      const floor = Math.min((role.bullets || []).length, onePage ? 2 : 4);
+      for (const [at, bullet] of (role.bullets || []).entries()) {
+        if (result.bullets.length >= floor) break;
+        if (result.sources.includes(at)) continue;
+        result.sources.push(at);
+        result.bullets.push(bullet);
+      }
+      if (result.bullets.length) {
+        if (result.reworded.length) {
+          if (index === 0) rewroteLatest = true;
+          else instructedOlder += 1;
+        }
+        return { id: role.id, ...result };
+      }
+    }
+    // Instructions rewrite freely and are checked as plain strings.
+    if (Array.isArray(entry.bullets)) entry = { ...entry, bullets: entry.bullets.map(textOf) };
     if (index === 0 && opts.allowRewrite && Array.isArray(entry.bullets) && entry.bullets.length) {
       // One page: the latest role returns fewer, shorter bullets.
       const rewritten = validateLatestBullets(entry.bullets, role, onePage
@@ -444,7 +503,7 @@ function validatePlan(raw, master, report, opts = {}) {
       return { id: project.id, bullets: keep.slice(0, 3).map((i) => project.bullets[i]) };
     })
     .filter(Boolean)
-    .slice(0, onePage ? 3 : 4);
+    .slice(0, onePage ? 3 : hasInstructions ? 4 : 3);
   if (!projectsPlan.length) {
     projectsPlan = defaultProjects(master).map((p) => ({ id: p.id, bullets: (p.bullets || []).slice(0, 2) }));
   }
@@ -473,7 +532,7 @@ function validatePlan(raw, master, report, opts = {}) {
       return label && items.length ? { label, items } : null;
     })
     .filter(Boolean)
-    .slice(0, 8);
+    .slice(0, hasInstructions ? 8 : 5);
 
   if (!skills.length) {
     skills = (master.skills || []).slice(0, 8).map((g) => ({ label: g.label, items: (g.items || []).slice(0, 10) }));
@@ -487,6 +546,9 @@ function validatePlan(raw, master, report, opts = {}) {
   }
   if (rewroteLatest) {
     notes.unshift('DeepSeek reworded the summary and latest role to mirror the job language. Metrics and tools were validated against the original latest-role bullets.');
+  }
+  if (instructedOlder) {
+    notes.push(`DeepSeek reworded ${instructedOlder} older role${instructedOlder === 1 ? '' : 's'} toward the job. Numbers and tools were checked against each source bullet.`);
   }
   if (condensed) {
     notes.push(`DeepSeek condensed ${condensed} older role${condensed === 1 ? '' : 's'} for one page. Facts, tools, and metrics were validated against each role's own bullets.`);
@@ -512,12 +574,12 @@ function validatePlan(raw, master, report, opts = {}) {
     ])
     : [];
   const hideLinks = linksToHide(extra);
-  return { ...plan, ...(hideLinks.length ? { hideLinks } : {}), ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}), ...(pinTerms.length ? { pinTerms } : {}) };
+  return { ...plan, ...(hasInstructions ? { keepProjects: true } : {}), ...(hideLinks.length ? { hideLinks } : {}), ...(jdBullets.length ? { jdBullets } : {}), ...(aiFormat ? { aiFormat } : {}), ...(pinTerms.length ? { pinTerms } : {}) };
 }
 
 function buildPrompt(master, jd, report, settings = {}, format = null, instructions = '') {
   const onePage = format?.pages === 1;
-  const projectCount = onePage ? 'two or three' : 'exactly four';
+  const projectCount = onePage ? 'two or three' : 'exactly three';
   const instructionFacts = parseInstructionFacts(instructions, master);
   const customYears = instructionFacts.years;
   const summaryYears = customYears || (onePage ? '4+' : '5+');
@@ -582,27 +644,30 @@ function buildPrompt(master, jd, report, settings = {}, format = null, instructi
           summary_min_chars: 490,
           summary_max_chars: 530,
           summary_years_claim: summaryYears,
-          latest_role_bullets: (master.experience?.[0]?.bullets || []).length,
+          latest_role_bullets: 4,
+          jd_bullets: '3-4',
           other_role_bullets_max: 5,
           project_bullets_max: 3,
-          skill_groups_max: 8,
+          skill_groups_max: 5,
+          skill_items_per_group_max: 10,
         },
   };
 
   // Each section carries its own rules and a bad/good pair: the model follows
   // "write it like this" far better than one long list of prohibitions.
   const years = summaryYears;
+  const rewordRule = 'REWORD each one toward this job: open with the kind of work the job cares about and use the job\'s own words for work the bullet already describes. Keep every number exactly, the same tools, the same outcome, and add neither. Return {"from": source index, "job_angle": "the job duty or phrase this bullet will lead with", "text": "reworded bullet that opens on that angle"} under "bullets". A bullet returned unchanged is a failed answer: move what this job cares about to the front and name it in the job\'s words. Keep hyphens. BAD (copied): "Developed FastAPI APIs with caching for retrieval of inventory datasets." GOOD (job asks for data ingestion): "Built data ingestion and retrieval services for inventory datasets with FastAPI and caching."';
   const latestRule = allowRewrite
-    ? `You MAY reword these bullets so they use the job's vocabulary. Keep every metric, responsibility, tool and outcome, and use only tools and facts that appear in this same role. ${onePage
-      ? 'Return its 2 most relevant bullets under "bullets", each 210 characters or fewer (the jd_bullets go above them).'
-      : 'Return exactly the same number of bullets as the source under "bullets", most relevant first.'} If you are unsure, use "keep" and leave them unchanged.`
+    ? `Pick the ${onePage ? 2 : 4} bullets that best fit the job, best first${onePage ? ', 210 characters or fewer each (the jd_bullets go above them)' : ''}. ${rewordRule}`
     : 'Do not rewrite these bullets. Use "keep" indices only, most relevant first.';
   const jdBulletsSection = wantJdBullets
     ? `
 
-=== SECTION: JD_BULLETS (2-3 new bullets placed at the top of the latest role) ===
+=== SECTION: JD_BULLETS (${onePage ? 2 : '3-4'} new bullets placed at the top of the latest role) ===
 This is the only section that may name a job tool the master resume does not have.
-- Answer the job's top 2-3 responsibilities, most important first, as completed work in the latest role's own setting: its data, its users, its stakeholders, its cloud.
+- Answer the job's top ${onePage ? 2 : '3-4'} responsibilities, one bullet each, most important first, as completed work in the latest role's own setting: its data, its users, its stakeholders, its cloud.
+- The employer keeps its own industry: describe each duty on this role's own data and users (case data, leadership stakeholders), never with the hiring company's subject nouns (claims, actuarial, patients, refineries). A bullet that uses them is discarded.
+- Name the job's most important tools from keyword_analysis.missing_from_resume inside these bullets, each only in work it is used for.
 - Use the job's key terms, but never copy its sentences or its voice.
 - No numbers, percentages or scale: the real metrics stay on the real bullets.
 - Do not restate a bullet you kept. If a real bullet already covers that responsibility with a metric, write about a different responsibility.
@@ -622,7 +687,7 @@ GOOD: "Built **Azure Data Factory** pipelines and **Microsoft Fabric** data mode
 BAD: "Partnered directly with the Director of Business Intelligence and other internal stakeholders." (the job ad's own sentence)
 GOOD: "Translated leadership questions into **Power BI** reporting requirements and reviewed results with legal operations stakeholders."`
     : '';
-  const jdBulletsShape = wantJdBullets ? '\n  "jd_bullets": ["new JD-aligned bullet 1", "new JD-aligned bullet 2"],' : '';
+  const jdBulletsShape = wantJdBullets ? '\n  "jd_bullets": ["new JD-aligned bullet 1", "new JD-aligned bullet 2", "new JD-aligned bullet 3"],' : '';
 
   const userInstructions = String(instructions || '').trim().slice(0, 2000);
   const instructionsSection = userInstructions ? `=== SECTION: CANDIDATE'S INSTRUCTIONS (this job only) ===
@@ -687,17 +752,20 @@ BAD: "Stored results in SQLite and Amazon Redshift inside a Docker container on 
 === SECTION: OLDER ROLES ===
 ${onePage
     ? `- Only the three most recent roles are shown. For the second and third, return the 3 and 2 most relevant bullets under ${allowRewrite ? '"bullets", condensed to 210 characters or fewer. Keep that role\'s exact metrics, tools and outcomes; drop filler words, not facts' : '"keep"'}.`
-    : '- Use "keep" with the strongest 3-5 bullets of each role, ordered by relevance to the job. Do not rewrite them.'}
+    : allowRewrite
+      ? `- For every older role, pick its 4-5 strongest bullets, ordered by relevance to the job. ${rewordRule}`
+      : '- Use "keep" with the strongest 3-5 bullets of each role, ordered by relevance to the job. Do not rewrite them.'}
 - Never add a tool that the role does not already name.
 
 === SECTION: PROJECTS ===
 - Choose ${projectCount} projects, most relevant first, using only ids that exist in master_resume.projects. Never invent a project.
 - Use "keep" with the ${onePage ? '2' : '2-3'} most relevant bullets of each.
+- Never choose a trading, hobby or sports project unless the job is about that.
 - Choose by the kind of work, not by shared words: imaging or segmentation jobs need the computer vision project; statistics or causal inference jobs need the regression project; LLM or agent jobs need the RAG and agent projects.
 - Never append a job tool to a project bullet or name one in a note about a project ("using Databricks", "using .NET"): project bullets are kept exactly as written.
 
 === SECTION: SKILLS ===
-- ${onePage ? '4-5' : '6-8'} groups, the group with the most required job skills first, and the job's skills first inside each group.
+- 4-5 groups, each labelled for this job's kind of work (for an agent job: "LLM & Agents"), the group with the most required job skills first, at most 10 items each, the job's skills first. Leave out skills unrelated to the job.
 - Only tools from the master resume, each listed once. The app adds the job's missing tools itself.
 - Every required job tool that the master resume has must appear here.
 - Skills are tools, methods and languages. Never a city, a benefit, an office, a department or an HR system.
@@ -715,8 +783,8 @@ Return ONLY a JSON object with this exact shape:
   "summary": "string",
   "format": {"pages": 2, "grad_role": false, "reason": "asks for 5+ years"},${jdBulletsShape}
   "experience": [
-    {"id": "latest-role-id", "bullets": ["rewritten bullet 1", "rewritten bullet 2"]},
-    {"id": "older-role-id", "keep": [0, 2, 1]}${overrideShape}
+    {"id": "latest-role-id", "bullets": [{"from": 2, "job_angle": "job phrase", "text": "reworded bullet"}]},
+    {"id": "older-role-id", "bullets": [{"from": 0, "job_angle": "job phrase", "text": "reworded bullet"}]}${overrideShape}
   ],
   "projects": [{"id": "project-id", "keep": [0, 1]}],
   "skills": [{"label": "Languages", "items": ["Python", "SQL"]}],
@@ -737,6 +805,62 @@ The keep arrays are 0-based indices into that item's master bullets. Keep every 
   ];
 }
 
+const REWORD_PROMPT = `You edit resume bullets so a recruiter for this job sees related experience at once. You get the job description and the candidate's own bullets, grouped by role. Rewrite EVERY bullet so it opens on what this job cares about and uses the job's own words for work the bullet already describes.
+Rules:
+- Keep every number exactly. Keep the same tools, data, employer setting and outcome. Add no tool, number, product, industry or duty.
+- Change the opening and the sentence order, not the facts. Returning a bullet unchanged is a failed answer.
+- Past tense, no first person, hyphens kept, 320 characters or fewer, no bold.
+- It must read as a person wrote it. Never prefix a phrase onto the old sentence. BAD: "Wrote maintainable code by designing SQL schemas ..." BAD: "Automated recurring work with an automated screening system ..." GOOD: "Designed maintainable SQL schemas and queries ..." 
+- Never name the hiring company.
+BAD (copied): "Developed FastAPI APIs with advanced caching for retrieval of inventory datasets, reducing latency."
+GOOD (job asks for data ingestion): "Built data ingestion and retrieval services for inventory datasets in FastAPI, using advanced caching to reduce latency."
+Return ONLY JSON: {"roles": [{"id": "role-id", "bullets": [{"from": 0, "job_angle": "job phrase", "text": "rewritten bullet"}]}]}`;
+
+/**
+ * A second, small request that only rewords. Asked together with everything
+ * else, DeepSeek copies the bullets back; alone, it rewrites them.
+ */
+async function rewordForJob(plan, master, jd, settings, signal, companies) {
+  const roles = (master.experience || []);
+  const request = (plan.experience || []).map((role) => ({
+    id: role.id,
+    bullets: (role.sources || []).map((from) => ({ from, text: roles.find((r) => r.id === role.id)?.bullets?.[from] })),
+  })).filter((role) => role.bullets.length);
+  if (!request.length) return plan;
+  let parsed;
+  try {
+    const { content } = await callApi(settings, [
+      { role: 'system', content: REWORD_PROMPT },
+      { role: 'user', content: JSON.stringify({ job_description: String(jd).slice(0, 8000), roles: request }) },
+    ], 4000, signal);
+    parsed = parseJsonContent(content);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return plan;
+  }
+  let changed = 0;
+  const experience = plan.experience.map((role) => {
+    const source = roles.find((r) => r.id === role.id);
+    const entry = (parsed.roles || []).find((r) => r.id === role.id);
+    if (!source || !entry || !role.sources?.length) return role;
+    const written = rewordBullets(entry.bullets, source, { companies, maxCount: (source.bullets || []).length });
+    const byFrom = new Map(written.sources.map((from, i) => [from, written.bullets[i]]));
+    const bullets = role.bullets.map((bullet, i) => {
+      const next = byFrom.get(role.sources[i]);
+      if (!next || next === source.bullets[role.sources[i]]) return bullet;
+      changed += 1;
+      return next;
+    });
+    return { ...role, bullets, reworded: bullets.filter((bullet) => !source.bullets.includes(bullet)) };
+  });
+  if (!changed) return plan;
+  return {
+    ...plan,
+    experience,
+    notes: [`DeepSeek reworded ${changed} of your bullets toward the job. Numbers and tools were checked against each original.`, ...(plan.notes || [])],
+  };
+}
+
 export async function requestAiPlan({ master, jd, report, settings, signal, format = null, instructions = '' }) {
   if (!hasAiAccess(settings)) {
     throw new AiError(settings?.connectionMode === 'proxy'
@@ -744,7 +868,7 @@ export async function requestAiPlan({ master, jd, report, settings, signal, form
       : 'Enter a DeepSeek API key in Settings for this tab, or use the secure proxy.');
   }
   const messages = buildPrompt(master, jd, report, settings, format, instructions);
-  const { content, usage } = await callApi(settings, messages, 3600, signal);
+  const { content, usage } = await callApi(settings, messages, 4000, signal);
   let parsed;
   try {
     parsed = parseJsonContent(content);
@@ -759,6 +883,10 @@ export async function requestAiPlan({ master, jd, report, settings, signal, form
     instructions: String(instructions || '').trim().slice(0, 2000),
     jd: stripRedFlags(jd),
   });
+  if (settings.rewriteBullets !== false && !String(instructions || '').trim()) {
+    plan = await rewordForJob(plan, master, stripRedFlags(jd), settings, signal,
+      targetCompanyNames(jd, master, settings.targetCompany || ''));
+  }
   const ensured = ensureExperimentationSkill(plan.skills, report);
   if (ensured.added) {
     plan = {

@@ -298,13 +298,13 @@ function varyAcrossRoles(roles = []) {
 }
 
 const ADDITIONAL_LABEL = 'Additional Skills';
-const MAX_ADDITIONAL_ITEMS = 5;
+const MAX_ADDITIONAL_ITEMS = 10;
 
 /**
  * The Skills section a recruiter scans once: an item listed in an earlier
  * row is not listed again ("SQL" under Languages and Data Engineering), as
  * long as the later row keeps two items; Additional Skills drops place and
- * degree junk and holds at most five items.
+ * degree junk and holds at most ten items.
  */
 export function tidySkills(skills = [], master = {}) {
   const owned = new Set((master.skills || []).flatMap((group) => (group.items || []).map((item) => String(item).trim().toLowerCase())));
@@ -349,9 +349,10 @@ export function polishPlan(plan = {}, master = {}) {
   let restated = 0;
   const perRole = (plan.experience || []).map((role) => {
     const source = (master.experience || []).find((entry) => entry.id === role.id);
-    const kept = dropPostingCopy((role.bullets || []).map(hyphenateRealTime), (source?.bullets || []).map(hyphenateRealTime));
+    const own = [...(source?.bullets || []), ...(role.reworded || [])].map(hyphenateRealTime);
+    const kept = dropPostingCopy((role.bullets || []).map(hyphenateRealTime), own);
     copied += kept.dropped;
-    const distinct = dropRestatements(kept.bullets, (source?.bullets || []).map(hyphenateRealTime));
+    const distinct = dropRestatements(kept.bullets, own);
     restated += distinct.dropped;
     const numbers = dropRepeatedScales(distinct.bullets);
     const varied = varyOpeningVerbs(numbers.bullets);
