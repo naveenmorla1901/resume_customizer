@@ -300,8 +300,19 @@ function trimSkillLists(summary, max, minItems = 5) {
   return value;
 }
 
+// A summary that already tells a result or lists tools does not get the
+// stock sentence that tells or lists them again.
+const RESULT_SENTENCE_RE = /(?:^|[.!?]\s+)(?:\*\*)?(?:Delivered|Deployed|Built|Engineered|Fine-tuned|Developed|Shipped)\b/;
+export function repeatsSummary(value = '', sentence = '') {
+  const plain = String(value).replace(/\*\*/g, '');
+  if (/^Most recently\b/i.test(sentence)) return RESULT_SENTENCE_RE.test(plain) || /\bmost recently\b/i.test(plain);
+  if (/^Deep expertise\b/i.test(sentence)) return /\b(?:hands-on|expertise|skilled in|proficient in)\b/i.test(plain);
+  return false;
+}
+
 function fitsSummary(value, sentence, companies) {
   const lower = value.toLowerCase();
+  if (repeatsSummary(value, sentence)) return false;
   if (/^(?:Targeting|Core strengths|Hands-on experience|Working knowledge)\b/i.test(sentence)) return false;
   if (/^Deep expertise\b/i.test(sentence) && /\bexpertise\b/.test(lower)) return false;
   if (/^Most recently\b/i.test(sentence) && /\bmost recently\b/.test(lower)) return false;
@@ -385,7 +396,7 @@ export function extendSummary(summary = '', master = {}, report = null, companie
   for (const sentence of candidates) {
     if (value.length >= TWO_PAGE_SUMMARY_MIN) break;
     const lower = value.toLowerCase();
-    if (/^(?:Targeting|Core strengths)\b/i.test(sentence)) continue;
+    if (/^(?:Targeting|Core strengths)\b/i.test(sentence) || repeatsSummary(value, sentence)) continue;
     if (/^Deep expertise\b/i.test(sentence) && /\bexpertise\b/.test(lower)) continue;
     if (/^Most recently\b/i.test(sentence) && /\bmost recently\b/.test(lower)) continue;
     if (/^Track record\b/i.test(sentence) && /\btrack record\b|\bacross (?:manufacturing|legal)/.test(lower)) continue;

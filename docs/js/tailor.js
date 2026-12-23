@@ -2,7 +2,7 @@ import { TAXONOMY, CORE_SKILL_NAMES } from './taxonomy.js';
 import { analyzeJd, buildAtsReport, countTerm, extractUnknownTerms, isNonSkillTerm, resumeToText } from './ats.js';
 import { focusTermsFromJd } from './domain-focus.js';
 import { emphasizeBullets, emphasizePlan } from './emphasis.js';
-import { isMethodTerm, isWeavable, MODEL_TOOL_CATEGORIES, responsibilityBullets, skillBullets, weaveCategory } from './jd-bullets.js';
+import { isMethodTerm, responsibilityBullets } from './jd-bullets.js';
 import { isVanityBullet } from './polish.js';
 import { cleanRoleTitle, compactTitle, educationList, joinNatural, normalizeText, skillSeparator, unique, withoutJuniorLevel } from './util.js';
 import { educationFor } from './layout-mode.js';
@@ -480,7 +480,7 @@ function chooseSkills(analysis, master) {
   // broad taxonomy labels such as "Dashboarding" or "Business Intelligence".
   // Umbrella labels say nothing a recruiter can check; name tools instead
   // when there are enough of them.
-  const umbrella = new Set(['artificial intelligence', 'data science', 'data analytics', 'analytics']);
+  const umbrella = new Set(['artificial intelligence', 'data science', 'data analytics', 'analytics', 'experimentation', 'a/b testing']);
   const preferred = matched.filter((keyword) => isMasterSkill(keyword.name));
   const basePool = preferred.length >= 3 ? preferred : matched;
   const specific = basePool.filter((keyword) => !umbrella.has(keyword.name.toLowerCase()));
@@ -493,15 +493,10 @@ function chooseSkills(analysis, master) {
   const has = (name) => chosen.some((c) => c.toLowerCase() === name.toLowerCase());
   const add = (name) => {
     if (chosen.length >= MAX_EXPERTISE || has(name)) return;
-    // "Experimentation" already covers A/B tests; listing both reads as padding.
-    if (/^a\/b testing$/i.test(name) && has('Experimentation')) return;
     chosen.push(name);
   };
-  // Experimentation is a high-signal growth/analytics term. If the job asks
-  // for it and the resume already proves it through A/B tests, keep the word
-  // in the page-one summary instead of leaving it only in a skills group.
-  const experimentation = matched.find((k) => k.name === 'Experimentation');
-  if (experimentation) add(experimentation.name);
+  // No "Deep expertise in Experimentation": it is a kind of work, not a tool.
+  // Skills and the A/B testing bullet carry it.
   for (const category of priority) {
     for (const keyword of pool.filter((k) => k.category === category)) add(keyword.name);
   }
@@ -790,25 +785,7 @@ const UMBRELLA_TERMS = new Set([
   'machine learning', 'artificial intelligence', 'data science', 'data analytics', 'analytics', 'ai',
   'generative ai', 'genai', 'llm', 'large language models',
 ]);
-const MAX_WOVEN_TERMS = 6;
-
-/**
- * The job's tools and skills that the latest role does not show yet, most
- * important first: required ones, then by how much the JD stresses them.
- */
-function latestRoleGaps(jd, roleText) {
-  return analyzeJd(jd).keywords
-    .filter((keyword) => keyword.score !== false && keyword.category !== 'Domain')
-    .filter((keyword) => !UMBRELLA_TERMS.has(keyword.name.toLowerCase()) && isWeavable(keyword))
-    .filter((keyword) => {
-      const term = TERM_BY_NAME.get(keyword.name.toLowerCase());
-      return term && countTerm(roleText, term) === 0;
-    })
-    .sort((a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)) || (b.weight || 0) - (a.weight || 0))
-    .slice(0, MAX_WOVEN_TERMS);
-}
-
-export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS, skillLimit = 1 } = {}) {
+export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS } = {}) {
   const latest = (master.experience || [])[0];
   if (!latest) return plan;
   const experience = (plan.experience || []).map((role) => ({ ...role, bullets: [...(role.bullets || [])] }));
@@ -833,39 +810,25 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
   // A tool is never glued into a real bullet ("forecasting models with R"):
   // that claims work was built with it. Missing tools are named by the job
   // bullets above, by project bullets whose work fits them, and by Skills.
-  const shown = [...lead, ...entry.bullets.slice(0, 4)].join(' ').replace(/\*\*/g, '');
-  const gaps = latestRoleGaps(jd, shown);
   // Project bullets never gain a tool either ("a pipeline with dbt that polls
   // Gmail"): it was not used there.
-  const tools = gaps.filter((keyword) => !isMethodTerm(keyword));
   const masterProjects = master.projects || [];
   const older = addManufacturingWork(experience, latest.id, jd);
   const imaging = addSegmentationTool(plan.projects || [], masterProjects, jd);
-  // Local tailoring, or DeepSeek with too few job bullets: one short bullet
-  // worded for that kind of work, never one that claims a model library.
-  const leftoverTools = tools.filter((keyword) => !MODEL_TOOL_CATEGORIES.includes(weaveCategory(keyword)));
-  const extra = aiLead.length < 3 && skillLimit > 0 && leftoverTools.length
-    ? skillBullets(leftoverTools, { limit: skillLimit, roleText: entry.bullets.join(' ') })
-    : { bullets: [], used: [] };
-  const skills = extra;
+  // A tool no job bullet names stays in Skills: a template line for it
+  // ("Built batch data pipelines with Hadoop ...") reads as filler.
   const projects = imaging.used ? imaging.projects : plan.projects;
-  const added = [...lead, ...skills.bullets];
-  if (!added.length && !older && !imaging.used) return plan;
+  if (!lead.length && !older && !imaging.used) return plan;
   const keywords = analyzeJd(jd).keywords.map((keyword) => ({ ...keyword, matched: true }));
   // The generic tool bullet has no result, so a real bullet is read first.
   entry.bullets = [
     ...emphasizeBullets(lead, keywords),
-    ...entry.bullets.slice(0, 1),
-    ...emphasizeBullets(skills.bullets, keywords),
-    ...entry.bullets.slice(1),
+    ...entry.bullets,
   ];
-  entry.jdLead = added.length + (skills.bullets.length ? 1 : 0);
+  entry.jdLead = lead.length;
   const notes = [...(plan.notes || [])];
   if (lead.length) {
     notes.push(`Led the latest role with ${lead.length} bullet${lead.length === 1 ? '' : 's'} ${aiLead.length ? 'DeepSeek wrote' : 'written'} from the job description's responsibilities and requirements, using its keywords in new wording. Review them and be ready to discuss them in an interview.`);
-  }
-  if (skills.used.length) {
-    notes.push(`Named the job's ${skills.used.join(', ')} in the latest role so a recruiter sees them in its first lines. Be ready to discuss them in an interview.`);
   }
   if (older) notes.push(`Added a predictive maintenance bullet to ${older} because the job is about manufacturing work. Review it and be ready to discuss it in an interview.`);
   if (imaging.used) notes.push(`Named the job's ${imaging.used} in the MRI project's preprocessing bullet. Be ready to discuss it in an interview.`);
@@ -873,8 +836,6 @@ export function leadLatestRoleWithJd(plan, master, jd, { limit = JD_LEAD_BULLETS
     ...plan,
     experience,
     projects,
-    // The summary and Skills section repeat these terms (addJdKeywords).
-    wovenTerms: unique([...(plan.wovenTerms || []), ...skills.used]),
     notes,
   };
 }
@@ -1129,7 +1090,7 @@ export function addJdKeywords(plan, master, jd) {
       return !genericTerms.has(name);
     })
     // "Big Data" and "Data Governance" are fields, not tools to be hands-on with.
-    .filter((name) => backed(name) && !/^(?:html|css|git|github|big data|data(?:\s+[a-z&]+){1,2})$/i.test(name))
+    .filter((name) => backed(name) && !/^(?:agile|scrum|kanban|html|css|git|github|big data|data(?:\s+[a-z&]+){1,2})$/i.test(name))
     .slice(0, MAX_SUMMARY_KEYWORDS + MAX_UNSHOWN_TERMS)
     // Tool names keep their casing; generic JD phrases such as "Cooling" read
     // better in lower case inside a sentence. Acronyms stay upper case.

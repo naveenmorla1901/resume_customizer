@@ -76,10 +76,18 @@ const SERVICES = [
   { azure: 'Azure Functions', aws: 'AWS Lambda', gcp: 'Google Cloud Functions' },
   { azure: 'Azure ML', aws: 'AWS SageMaker', gcp: 'Vertex AI' },
 ];
-const NAME = String.raw`(?:AWS|(?:Microsoft\s+)?Azure|GCP|Google\s+Cloud)`;
+const NAME = String.raw`(?:\*\*)?(?:AWS|(?:Microsoft\s+)?Azure|GCP|Google\s+Cloud)(?:\*\*)?`;
 // One cloud name or a list of them, not the start of a service name
 // ("AWS Glue", "Azure Data Factory").
-const CLOUD_LIST_RE = new RegExp(String.raw`\b${NAME}(?:(?:,\s+and\s+|,\s+|\s+and\s+)${NAME})*\b(?!(?:\*\*)?\s+[A-Z])`, 'g');
+const CLOUD_LIST_RE = new RegExp(String.raw`(?<![A-Za-z])${NAME}(?:(?:,\s+and\s+|,\s+|\s+and\s+)${NAME})*(?![A-Za-z])(?!(?:\*\*)?\s+[A-Z])`, 'g');
+
+/** `names` in place of the cloud list `match`, keeping bold markers balanced. */
+function keepBold(match, names) {
+  const marks = (match.match(/\*\*/g) || []).length;
+  if (!marks) return names;
+  if (marks % 2 === 0) return `**${names}**`;
+  return match.startsWith('**') ? `**${names}` : `${names}**`;
+}
 
 /** Latest-role text on the target clouds only. */
 export function onTargetCloud(text = '', clouds = [DEFAULT_CLOUD], jd = '') {
@@ -97,7 +105,7 @@ export function onTargetCloud(text = '', clouds = [DEFAULT_CLOUD], jd = '') {
       });
     }
   }
-  return out.replace(CLOUD_LIST_RE, cloudNames(clouds, jd));
+  return out.replace(CLOUD_LIST_RE, (list) => keepBold(list, cloudNames(clouds, jd)));
 }
 
 /** Drop the clouds the job does not ask for from a list in the summary. */
@@ -106,7 +114,7 @@ function summaryClouds(summary = '', clouds, jd) {
     const kept = clouds.filter((cloud) => CLOUD_FORMS[cloud].test(list));
     const named = Object.keys(CLOUD_FORMS).filter((cloud) => CLOUD_FORMS[cloud].test(list));
     if (kept.length === named.length) return list;
-    return cloudNames(kept.length ? kept : clouds, jd);
+    return keepBold(list, cloudNames(kept.length ? kept : clouds, jd));
   });
 }
 
