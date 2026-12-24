@@ -6,3 +6,12 @@ worker/.dev.vars
 worker/.wrangler/
 worker/node_modules/
 worker/wrangler.ci.toml
+
+# Secrets: never commit these
+.env.*
+!.env.example
+*.pem
+*.key
+service_account*.json
+credentials*.json
+worker/.dev.vars*
