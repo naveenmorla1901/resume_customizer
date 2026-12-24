@@ -17,7 +17,7 @@
 # 1. Go to https://platform.deepseek.com/api_keys
 # 2. Create a new API key (should be 40+ characters long)
 # 3. Replace the current key in .env file
-# Current: sk-bfbd65988aa04ead88f964b73eed1089 (32 chars - TOO SHORT)
+# Current: [old key removed; it was revoked] (32 chars - TOO SHORT)
 # Needed:  sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (40+ chars)
 ```
 
