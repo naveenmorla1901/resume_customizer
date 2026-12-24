@@ -543,12 +543,16 @@ const NON_SKILL_TERM_RE = new RegExp([
 // "Kubernetes" and "Scikit-learn" are tools.
 const PLACE_SUFFIX_RE = /-[A-Z]{2}$/;
 const PLURAL_ACRONYM_RE = /^[A-Z]{2,}s$/;
+// Pieces of an office address from a posting or its URL: "220 VIRGINIA AVE",
+// "GA-ATLANTA".
+const STREET_RE = /^\d+\s+.*\b(?:ave|avenue|st|street|rd|road|blvd|boulevard|dr|drive|pkwy|parkway|ln|lane|hwy|way)\b\.?/i;
+const STATE_CITY_RE = /^(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])-[A-Z][A-Za-z .]{2,}/;
 
 /** A posting term that is a place, a condition, an office or a degree, not a skill. */
 export function isNonSkillTerm(term = '') {
   const text = String(term).replace(/\*\*/g, '').trim();
   if (!text) return true;
-  return PLACE_SUFFIX_RE.test(text) || PLURAL_ACRONYM_RE.test(text) || NON_SKILL_TERM_RE.test(text);
+  return PLACE_SUFFIX_RE.test(text) || STREET_RE.test(text) || STATE_CITY_RE.test(text) || PLURAL_ACRONYM_RE.test(text) || NON_SKILL_TERM_RE.test(text);
 }
 
 export function extractUnknownTerms(jd = '', resumeText = '') {

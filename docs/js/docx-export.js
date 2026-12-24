@@ -10,7 +10,7 @@
  * The function takes the `docx` namespace as an argument so the same
  * code runs in the browser (window.docx) and in Node tests.
  */
-import { educationList, parseInlineMarkdown, skillSeparator } from './util.js';
+import { educationList, keepTailTogether, parseInlineMarkdown, skillSeparator } from './util.js';
 
 const BODY = '000000';
 // One page: Times New Roman, no bold inside sentences. Two pages: Calibri
@@ -28,7 +28,7 @@ function runsFromMarked(TextRun, text, opts = {}) {
   const boldAll = opts.bold ?? false;
   const italicAll = opts.italic ?? false;
   const underlineAll = opts.underline ?? false;
-  const source = BOLD_TERMS ? String(text || '') : String(text || '').replace(/\*\*/g, '');
+  const source = keepTailTogether(text);
   return parseInlineMarkdown(source).map((seg) => new TextRun({
     text: seg.text,
     bold: boldAll || Boolean(seg.bold),

@@ -154,11 +154,6 @@ function reducePageTwo(plan, changes, state) {
     changes.groupsDropped += 1;
     return true;
   }
-  if ((plan.projects || []).length > 2) {
-    dropProject(plan.projects);
-    changes.projectsDropped += 1;
-    return true;
-  }
   if ((plan.certifications || []).length > 1) {
     plan.certifications.pop();
     changes.certsTrimmed += 1;
@@ -166,6 +161,12 @@ function reducePageTwo(plan, changes, state) {
   }
   if (state.skillsCap > 6 && trimSkills(plan, 6, 6, changes)) {
     state.skillsCap = 6;
+    return true;
+  }
+  // The third project goes last of all, only to avoid a third page.
+  if ((plan.projects || []).length > 2) {
+    dropProject(plan.projects);
+    changes.projectsDropped += 1;
     return true;
   }
   return false;

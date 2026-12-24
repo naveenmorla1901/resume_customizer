@@ -280,7 +280,36 @@ export function cleanRoleTitle(title = '', { dropSeniority = false } = {}) {
     .replace(PAGE_NOISE_RE, '')
     .replace(/[\s,–—-]+(?:I{1,3}|IV|V|[1-5]|level\s*(?:[1-5]|I{1,3}|IV)|L[1-8]|E[3-7]|IC[1-6])\s*$/i, '')
     .replace(/\b(?:level\s*(?:[1-5]|I{1,3}|IV))\b/gi, '');
+  // "Intern" and "Junior" never reach the resume: "Data Science Intern
+  // (Summer 2027)" reads "Data Scientist".
+  const levelFree = value
+    .replace(/\s*\((?:summer|fall|spring|winter)[^)]*\)/gi, '')
+    .replace(/\b(?:junior|jr\.?|entry[- ]level|new[- ]grad|intern(?:ship)?|trainee|apprentice|co-?op)(?![\w-])\s*/gi, '')
+    .replace(/[\s,–—-]+$/, '');
+  if (levelFree !== value) {
+    value = levelFree
+      .replace(/\bscience$/i, 'Scientist')
+      .replace(/\bengineering$/i, 'Engineer')
+      .replace(/\banalytics$/i, 'Analyst')
+      .replace(/\b(AI|ML|machine learning|software|data)$/i, '$1 Engineer');
+  }
   if (dropSeniority) value = value.replace(/\b(?:senior|sr\.?|staff|principal|lead|distinguished)\b\.?\s*/gi, '');
   value = value.replace(/\s+/g, ' ').replace(/^[\s,/-]+|[\s,/-]+$/g, '').trim();
   return /\w{3}/.test(value) ? value : String(title || '').replace(PAGE_NOISE_RE, '').trim();
+}
+
+/**
+ * A wrapped line never ends on one or two stray words: the last four words are
+ * joined with non-breaking spaces, so they move to the next line together.
+ */
+export function keepTailTogether(text = '', { words = 4, maxChars = 45 } = {}) {
+  const parts = String(text || '').trimEnd().split(' ');
+  let tail = parts.pop() || '';
+  for (let joined = 1; joined < words && parts.length > 1; joined += 1) {
+    const next = `${parts[parts.length - 1]}\u00a0${tail}`;
+    if (next.replace(/\*\*/g, '').length > maxChars) break;
+    tail = next;
+    parts.pop();
+  }
+  return [...parts, tail].join(' ');
 }

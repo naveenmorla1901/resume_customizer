@@ -54,7 +54,6 @@ const VERB_ALTERNATIVES = {
   implemented: ['Built', 'Delivered', 'Developed'],
   created: ['Built', 'Developed'],
   leveraged: ['Used', 'Applied'],
-  applied: ['Used', 'Leveraged'],
   optimized: ['Improved', 'Tuned'],
   improved: ['Optimized', 'Enhanced'],
   automated: ['Streamlined'],
@@ -342,6 +341,15 @@ export function tidySkills(skills = [], master = {}) {
   return { skills: rows.filter((group) => group.items.length), removed };
 }
 
+/** "15+ KPIs for 15+ leadership stakeholders" says the figure once. */
+export function dropEchoedCount(text = '') {
+  const value = String(text || '');
+  const tracked = /\b(\d+\+)\s+KPIs\b/i.exec(value.replace(/\*\*/g, ''));
+  if (!tracked) return value;
+  const count = tracked[1].replace('+', '\\+');
+  return value.replace(new RegExp(`(?<!\\d)${count}(\\s+(?:\\*\\*)?(?:(?:senior|leadership|business)\\s+)?stakeholders)`, 'gi'), 'multiple$1');
+}
+
 export function polishPlan(plan = {}, master = {}) {
   let scales = 0;
   let verbs = 0;
@@ -358,7 +366,7 @@ export function polishPlan(plan = {}, master = {}) {
     const varied = varyOpeningVerbs(numbers.bullets);
     scales += numbers.changed;
     verbs += varied.changed;
-    return { ...role, bullets: varied.bullets };
+    return { ...role, bullets: varied.bullets.map(dropEchoedCount) };
   });
   const across = varyAcrossRoles(perRole);
   const experience = across.roles;
@@ -374,5 +382,5 @@ export function polishPlan(plan = {}, master = {}) {
   if (verbs) notes.push(`Changed ${verbs} repeated opening verb${verbs === 1 ? '' : 's'}.`);
   const skillRows = Array.isArray(plan.skills) ? tidySkills(plan.skills, master) : null;
   if (skillRows?.removed) notes.push(`Removed ${skillRows.removed} repeated or non-skill item${skillRows.removed === 1 ? '' : 's'} from Skills.`);
-  return { ...plan, summary: hyphenateRealTime(tidySummary(plan.summary)), experience, projects, ...(skillRows ? { skills: skillRows.skills } : {}), notes };
+  return { ...plan, summary: dropEchoedCount(hyphenateRealTime(tidySummary(plan.summary))), experience, projects, ...(skillRows ? { skills: skillRows.skills } : {}), notes };
 }

@@ -1,18 +1,14 @@
-import { educationList, escapeHtml, markdownToHtml, skillSeparator } from './util.js';
+import { educationList, escapeHtml, keepTailTogether, markdownToHtml, skillSeparator } from './util.js';
 import { materializePlan, resumePlainText } from './tailor.js';
 
 // Plain one-column style (black, no rules, no colored or underlined links).
-// One page: Times New Roman, no bold inside sentences. Two pages: Calibri
-// with the key skills, tools and results in bold, so they scan quickly. Links stay clickable but look like text.
+// One page: Times New Roman. Two pages: Calibri. Both show the key skills,
+// tools and results in bold, so they scan quickly. Links stay clickable but
+// look like text.
 
-/** Two-page body text keeps the bold key terms; one page stays plain. */
-function bodyHtml(text, bold) {
-  return bold ? markdownToHtml(String(text)) : plainHtml(text);
-}
-
-/** Body text without inline bold: "**FastAPI** endpoints" -> "FastAPI endpoints". */
-function plainHtml(text = '') {
-  return markdownToHtml(String(text).replace(/\*\*/g, ''));
+/** Body text with its bold key terms and no stray words on a last line. */
+function bodyHtml(text) {
+  return markdownToHtml(keepTailTogether(text));
 }
 
 function contactHtml(profile = {}) {
@@ -32,10 +28,10 @@ function sectionTitle(text, extraClass = '') {
   return `<h2 class="section-title ${extraClass}">${escapeHtml(text)}</h2>`;
 }
 
-function bulletsHtml(bullets = [], bold = false) {
+function bulletsHtml(bullets = []) {
   if (!bullets.length) return '';
   return `<div class="resume-bullets">${bullets.map((bullet) => (
-    `<div class="resume-bullet"><span class="bullet-mark">•</span><span class="bullet-text">${bodyHtml(bullet, bold)}</span></div>`
+    `<div class="resume-bullet"><span class="bullet-mark">•</span><span class="bullet-text">${bodyHtml(bullet)}</span></div>`
   )).join('')}</div>`;
 }
 
@@ -64,7 +60,7 @@ function projectTitleHtml(project) {
 /** The summary under its section heading. */
 function summaryHtml(data) {
   const heading = sectionTitle('SUMMARY');
-  return `${heading}<p class="resume-summary">${bodyHtml(data.summary || '', data.format?.pages !== 1)}</p>`;
+  return `${heading}<p class="resume-summary">${bodyHtml(data.summary || '')}</p>`;
 }
 
 function layoutStyle(layout, pageNumber) {
@@ -80,7 +76,7 @@ function pageOne(data, layout) {
     ${contactHtml(data.profile)}
     ${summaryHtml(data)}
     ${sectionTitle('PROFESSIONAL EXPERIENCE')}
-    ${roles.map((role) => `${jobTitleHtml(role)}${bulletsHtml(role.bullets, true)}`).join('')}
+    ${roles.map((role) => `${jobTitleHtml(role)}${bulletsHtml(role.bullets)}`).join('')}
   </div></div>`;
 }
 

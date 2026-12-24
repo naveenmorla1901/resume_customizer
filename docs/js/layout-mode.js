@@ -196,13 +196,41 @@ const CICD_RE = /\bci\/cd\b/i;
 const TWO_PAGE_MIN_LATEST = 5;
 // Three or four job bullets above three or four real ones.
 const TWO_PAGE_MAX_LATEST = 7;
-const TWO_PAGE_PROJECTS = 2;
+const TWO_PAGE_PROJECTS = 3;
 const TWO_PAGE_SKILLS = { maxGroups: 5, maxItems: 10, minItems: 4, maxRescued: 10 };
 // Projects that only belong on a resume for that kind of job.
 const NICHE_PROJECTS = [
-  { project: /\btrading\b|alpha-attribution/i, jd: /\b(?:trading|quantitative\s+(?:research|trading|finance)|investments?|(?:capital|financial|equity)\s+markets?|banking|hedge\s+funds?|asset\s+management|crypto\w*)\b/i },
+  { project: /\btrading\b|alpha-attribution/i, jd: /\b(?:trading|quantitative\s+(?:research|trading|finance)|investment\s+(?:management|banking|research|firm)|(?:capital|financial|equity)\s+markets?|hedge\s+funds?|asset\s+management|crypto\w*)\b/i },
   { project: /\bcricket\b/i, jd: /\b(?:sports?|cricket|athlet\w*)\b/i },
+  { project: /\bMRI\b|MGMT classification/i, jd: /\b(?:medical\s+(?:imaging|devices?)|imaging|radiolog\w*|clinical\s+(?:data|research|imaging|trials?)|biomedical|computational\s+biology|molecular|pharma\w*|oncolog\w*|computer\s+vision)\b/i },
 ];
+
+// Projects for this job, without the niche ones it has no use for. Custom
+// instructions keep the list they asked for.
+function relatedProjects(projects, master, jd, inputPlan) {
+  if ((inputPlan.pinTerms || []).length || inputPlan.keepProjects) return projects;
+  const related = projects.filter((selected) => {
+    const project = (master.projects || []).find((item) => item.id === selected.id);
+    const text = `${project?.name || ''} ${(project?.bullets || []).join(' ')}`;
+    return !NICHE_PROJECTS.some((niche) => niche.project.test(text) && !niche.jd.test(jd));
+  });
+  return related.length ? related : projects;
+}
+
+// The selection filled up to `count` from the library, skipping niche projects
+// the job has no use for.
+function topUpProjects(projects, master, jd, count) {
+  const out = projects.slice(0, count);
+  const spare = (master.projects || [])
+    .filter((project) => project.featured !== false && !out.some((selected) => selected.id === project.id))
+    .map((project) => ({ id: project.id, bullets: (project.bullets || []).slice(0, 2) }));
+  const usable = spare.filter((selected) => {
+    const project = (master.projects || []).find((item) => item.id === selected.id);
+    const text = `${project?.name || ''} ${(project?.bullets || []).join(' ')}`;
+    return !NICHE_PROJECTS.some((niche) => niche.project.test(text) && !niche.jd.test(jd));
+  });
+  return [...out, ...usable].slice(0, count);
+}
 export const TWO_PAGE_YEARS = '5+';
 // Two pages: 4-5 summary lines (about 150 characters each at 9.5pt).
 export const TWO_PAGE_SUMMARY_MIN = 540;
@@ -836,7 +864,7 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
         projectList.splice(ONE_PAGE_PROJECTS - 1, 0, project);
       }
     });
-    next.projects = projectList
+    next.projects = relatedProjects(projectList, master, jd, inputPlan)
       .slice(0, ONE_PAGE_PROJECTS)
       .map((project) => ({ ...project, bullets: keepPinned(project.bullets || [], ONE_PAGE_PROJECT_BULLETS, pinned).bullets.slice(0, ONE_PAGE_PROJECT_BULLETS) }));
     const kept = next.projects
@@ -856,16 +884,9 @@ export function applyFormat(inputPlan, master, jd, format, report = null, { comp
   }
 
   if (format.pages !== 1) {
-    // Two related projects. Custom instructions keep the list they asked for.
+    // Three related projects. Custom instructions keep the list they asked for.
     if (!(inputPlan.pinTerms || []).length && !inputPlan.keepProjects) {
-      const offTopic = (selected) => {
-        const project = (master.projects || []).find((item) => item.id === selected.id);
-        const text = `${project?.name || ''} ${(project?.bullets || []).join(' ')}`;
-        return NICHE_PROJECTS.some((niche) => niche.project.test(text) && !niche.jd.test(jd));
-      };
-      const all = next.projects || [];
-      const related = all.filter((selected) => !offTopic(selected));
-      next.projects = (related.length ? related : all).slice(0, TWO_PAGE_PROJECTS);
+      next.projects = topUpProjects(relatedProjects(next.projects || [], master, jd, inputPlan), master, jd, TWO_PAGE_PROJECTS);
       const names = next.projects
         .map((selected) => (master.projects || []).find((project) => project.id === selected.id)?.name)
         .filter(Boolean);
